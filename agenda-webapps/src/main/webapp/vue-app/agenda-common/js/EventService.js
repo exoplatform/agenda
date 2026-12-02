@@ -259,7 +259,9 @@ export function splitEvent(seriesId, event, delta, splitFrom, sendInvitation, co
 
   return Promise.all(saveWebConferencePromises)
     .catch(e => {
-      console.error('Error saving web conferencing, delete them', e);
+      console.error('Error saving web conferencing, keep the conferences that already have a link', e);
+      // a conference that already has a link is kept, or the server would delete it with the event's save
+      return (event.conferences || []).filter(conference => conference && conference.url);
     })
     .then(conferences => {
       event.conferences = conferences && conferences.filter(conference => !!conference);
@@ -325,7 +327,9 @@ export function createEvent(event, confirmClose) {
 
   return Promise.all(saveWebConferencePromises)
     .catch(e => {
-      console.error('Error saving web conferencing, delete them', e);
+      console.error('Error saving web conferencing, keep the conferences that already have a link', e);
+      // a conference that already has a link is kept, or the server would delete it with the event's save
+      return (event.conferences || []).filter(conference => conference && conference.url);
     })
     .then(conferences => {
       event.conferences = conferences && conferences.filter(conference => !!conference);
@@ -366,7 +370,9 @@ export function updateEvent(event, confirmClose) {
 
   return Promise.all(saveWebConferencePromises)
     .catch(e => {
-      console.error('Error updating web conferencing, delete them', e);
+      console.error('Error saving web conferencing, keep the conferences that already have a link', e);
+      // a conference that already has a link is kept, or the server would delete it with the event's save
+      return (event.conferences || []).filter(conference => conference && conference.url);
     })
     .then(conferences => {
       event.conferences = conferences && conferences.filter(conference => !!conference);

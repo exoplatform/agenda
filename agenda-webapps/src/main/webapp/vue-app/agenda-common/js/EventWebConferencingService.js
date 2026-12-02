@@ -52,7 +52,7 @@ function deleteConference(event, conference) {
         // The call is already deleted or inexistant
         return;
       }
-      return global.webConferencing.deleteCall(callId, conference.type, event.id);
+      return global.webConferencing.deleteCall(callId, conference.type, event.id || null);
     });
 }
 
@@ -67,8 +67,9 @@ function createConference(event, conference) {
         title: event.summary,
         owner: event.calendar.owner.id,
         ownerType: 'space_event',
-        // the call of a saved event is set up by whoever may edit that event
-        eventId: event.id,
+        // the call of a saved event is set up by whoever may edit that event; a date of a series not saved on its own has
+        // id 0, and its call is the series' one
+        eventId: event.id || event.parent && event.parent.id || null,
         provider: conference.type,
         participants: participants && participants.join(';') || null,
         spaces: spaces && spaces.join(';') || null,
@@ -104,8 +105,9 @@ function updateConference(event, conference) {
         title: event.summary,
         owner: event.calendar.owner.id,
         ownerType: 'space_event',
-        // the call of a saved event is set up by whoever may edit that event
-        eventId: event.id,
+        // the call of a saved event is set up by whoever may edit that event; a date of a series not saved on its own has
+        // id 0, and its call is the series' one
+        eventId: event.id || event.parent && event.parent.id || null,
         provider: conference.type,
         participants: participants && participants.join(';') || null,
         spaces: spaces && spaces.join(';') || null,
