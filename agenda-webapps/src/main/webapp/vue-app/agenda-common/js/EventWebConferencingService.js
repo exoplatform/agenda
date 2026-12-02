@@ -52,7 +52,7 @@ function deleteConference(event, conference) {
         // The call is already deleted or inexistant
         return;
       }
-      return global.webConferencing.deleteCall(callId, conference.type);
+      return global.webConferencing.deleteCall(callId, conference.type, event.id);
     });
 }
 
@@ -67,6 +67,8 @@ function createConference(event, conference) {
         title: event.summary,
         owner: event.calendar.owner.id,
         ownerType: 'space_event',
+        // the call of a saved event is set up by whoever may edit that event
+        eventId: event.id,
         provider: conference.type,
         participants: participants && participants.join(';') || null,
         spaces: spaces && spaces.join(';') || null,
@@ -102,6 +104,8 @@ function updateConference(event, conference) {
         title: event.summary,
         owner: event.calendar.owner.id,
         ownerType: 'space_event',
+        // the call of a saved event is set up by whoever may edit that event
+        eventId: event.id,
         provider: conference.type,
         participants: participants && participants.join(';') || null,
         spaces: spaces && spaces.join(';') || null,
