@@ -548,22 +548,21 @@ export function deleteEvent(eventId, delay) {
   if (delay > 0) {
     localStorage.setItem('agendaDeletedEvents', eventId);
   }
-  return fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/v1/agenda/events/${eventId}?timeZoneId=${USER_TIMEZONE_ID}&delay=${delay || 0}`, {
-    method: 'DELETE',
-    credentials: 'include',
-  })
+  // the calls of the event are deleted while the event exists, as whoever may delete the event may delete them then;
+  // a call that cannot be deleted, or not in time, does not keep the event
+  return getEventById(eventId, 'conferences')
+    .then(event => Promise.all(getDeleteAllWebConferencesPromises(event)
+      .map(promise => promise.catch(e => console.error('Error deleting a web conference of the event', e)))))
+    .catch(e => console.error('Error reading the web conferences of the event to delete', e))
+    .then(() => fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/v1/agenda/events/${eventId}?timeZoneId=${USER_TIMEZONE_ID}&delay=${delay || 0}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }))
     .then((resp) => {
       if (resp && resp.ok) {
         return resp.json();
       } else {
         throw new Error('Error deleting event');
-      }
-    })
-    .then(event => {
-      if (event) {
-        const deleteAllWebConferencesPromises = getDeleteAllWebConferencesPromises(event);
-        return Promise.all(deleteAllWebConferencesPromises)
-          .finally(() => event);
       }
     });
 }

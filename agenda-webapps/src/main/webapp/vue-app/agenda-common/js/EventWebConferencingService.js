@@ -9,12 +9,21 @@ export function getAllProviders(spaceIdentityId) {
     .then(enabled => enabled && global.webConferencing.getAllProviders(spaceIdentityId,true) || null);
 }
 
+// the lookup of a call never settles when no connector registered its provider on the page
+const CALL_DELETE_TIMEOUT = 5000;
+
 export function deleteEventWebConferencing(event,conference) {
   const providerType = conference && conference.type;
-  if (!providerType || !global.webConferencing || !global.webConferencing.deleteCall || !conference.url) {
+  // a conference saved as a link names no provider to look its call up with, and that lookup would never answer
+  if (!providerType || providerType === 'manual' || !global.webConferencing || !global.webConferencing.deleteCall || !conference.url) {
     return Promise.resolve(null);
   }
-  return deleteConference(event, conference);
+  let timer;
+  const timeout = new Promise((resolve, reject) => {
+    timer = window.setTimeout(() => reject(new Error(`The call of ${conference.url} was not deleted in time`)), CALL_DELETE_TIMEOUT);
+  });
+  return Promise.race([Promise.resolve(deleteConference(event, conference)), timeout])
+    .finally(() => window.clearTimeout(timer));
 }
 
 export function saveEventWebConferencing(event, conference) {
