@@ -29,6 +29,7 @@
     <!-- 3rd party libraries versions -->
     <org.exoplatform.commons-exo.version>7.3.x-maintenance-SNAPSHOT</org.exoplatform.commons-exo.version>
     <io.meeds.mcp-server.version>7.3.x-maintenance-SNAPSHOT</io.meeds.mcp-server.version>
+    <org.exoplatform.addons.web-conferencing.version>7.3.x-maintenance-SNAPSHOT</org.exoplatform.addons.web-conferencing.version>
 
     <!-- ical4j dependencies -->
     <org.mnode.ical4j.version>3.2.19</org.mnode.ical4j.version>
@@ -56,6 +57,14 @@
         <version>${io.meeds.mcp-server.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+
+      <!-- Web Conferencing SPI of the rights an event's call takes from the agenda (optional at runtime) -->
+      <dependency>
+        <groupId>org.exoplatform.addons.web-conferencing</groupId>
+        <artifactId>web-conferencing-services</artifactId>
+        <version>${org.exoplatform.addons.web-conferencing.version}</version>
+        <scope>provided</scope>
       </dependency>
 
       <!-- Current project artifacts -->
