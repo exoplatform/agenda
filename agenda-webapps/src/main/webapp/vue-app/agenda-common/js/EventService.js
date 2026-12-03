@@ -562,6 +562,7 @@ export function deleteEvent(eventId, delay) {
       if (resp && resp.ok) {
         return resp.json();
       } else {
+        console.error(`The event ${eventId} was not deleted, its web conferences were`);
         throw new Error('Error deleting event');
       }
     });
