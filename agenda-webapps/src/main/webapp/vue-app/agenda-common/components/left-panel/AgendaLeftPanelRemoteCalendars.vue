@@ -75,7 +75,7 @@
               else's, the row says whose — the avatar beside it does too, but
               only for an owner this deployment knows as a user.
             -->
-            <v-list-item-content :title="rowTitle(calendar)" class="flex-grow-1 pa-0">
+            <v-list-item-content :title="rowTitle(calendar)" class="flex-grow-1 pa-0 overflow-visible min-width-0">
               <v-checkbox
                 :input-value="isDisplayed(calendar)"
                 :color="calendar.color"
