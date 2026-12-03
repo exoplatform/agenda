@@ -38,7 +38,7 @@
         size="24" />
     </v-list-item>
     <v-list-item v-else-if="compact && initialized && !loading && !calendars.length">
-      <v-list-item-content class="text-subtitle text-truncate pl-9">
+      <v-list-item-content class="text-subtitle text-truncate ps-9">
         {{ $t('agenda.leftPanel.noCalendars') }}
       </v-list-item-content>
     </v-list-item>

@@ -25,7 +25,7 @@
   <section
     v-if="subscriptions.length"
     class="agenda-left-panel-section d-flex flex-column mt-4 agenda-subscribed-calendars">
-    <div class="agenda-left-panel-title text-subtitle">
+    <div class="agenda-left-panel-title text-subtitle px-4 pb-1">
       <span class="flex-grow-1">{{ $t('agenda.calendarSubscription.section') }}</span>
     </div>
     <div class="agenda-left-panel-calendars">
