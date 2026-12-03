@@ -34,9 +34,9 @@
       flat
       full-width
       @input="displayDate" />
-    <!-- Every section carries the same mb-5, one rule for all of them: the
-         vertical rhythm between sections stays identical whichever sections
-         render, and a future section only has to repeat the same class -->
+    <!-- Every section carries the same mt-4, the 16px the platform puts above
+         a side list's title: the vertical rhythm stays identical whichever
+         sections render, and a future section only has to repeat the class -->
     <!--
       The user's own agenda calendars: the default one plus any calendar the
       user created to organize personal events. Visibility, rename, creation
@@ -44,8 +44,8 @@
       managed. This is distinct from the per-provider sections below, which
       list calendars living in a remote account.
     -->
-    <section class="agenda-left-panel-section d-flex flex-column mb-5">
-      <div class="agenda-left-panel-title text-sub-title">
+    <section class="agenda-left-panel-section d-flex flex-column mt-4">
+      <div class="agenda-left-panel-title text-subtitle">
         <span class="flex-grow-1">{{ $t('agenda.leftPanel.personalCalendars') }}</span>
         <!--
           Connecting an account lives here, beside adding a calendar: both add
@@ -142,8 +142,8 @@
       Collapsing clears the keyword: a filter that keeps working out of sight
       would leave a list that looks complete and is not.
     -->
-    <section class="agenda-left-panel-section d-flex flex-column mb-5">
-      <div class="agenda-left-panel-title text-sub-title">
+    <section class="agenda-left-panel-section d-flex flex-column mt-4">
+      <div class="agenda-left-panel-title text-subtitle">
         <template v-if="!spaceFilterExpanded">
           <span class="flex-grow-1">{{ $t('agenda.leftPanel.spaces') }}</span>
           <v-btn

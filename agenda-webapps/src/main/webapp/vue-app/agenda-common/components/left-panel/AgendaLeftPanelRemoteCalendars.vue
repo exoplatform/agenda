@@ -55,8 +55,8 @@
     <section
       v-for="group in visibleGroups"
       :key="group.name"
-      class="agenda-left-panel-section d-flex flex-column mb-5">
-      <div class="agenda-left-panel-title text-sub-title">
+      class="agenda-left-panel-section d-flex flex-column mt-4">
+      <div class="agenda-left-panel-title text-subtitle">
         <span class="flex-grow-1">{{ $t(group.name) }}</span>
       </div>
       <!-- The panel's indent lives on this wrapper, not on the list: Vuetify's

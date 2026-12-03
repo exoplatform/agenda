@@ -1160,7 +1160,6 @@
        with a transform, which would blur the text. */
     .agenda-left-panel-mini-calendar {
       padding: 0 4px;
-      margin-bottom: 16px;
 
       /* the picker sits on the panel's own surface, not on a card */
       &.v-picker,
@@ -1204,28 +1203,17 @@
     }
 
     /* Sections read as separate groups rather than one long list: every
-       section carries the same mb-5 utility in the template — one uniform
+       section carries the same mt-4 utility in the template — one uniform
        rhythm instead of a special-cased margin on one section here. */
 
-    /* compact section title: small, medium weight, subdued color (from
-       text-sub-title), tight spacing above the first row */
+    /* section title: its type is the platform's text-subtitle class, with 4px
+       between it and the first row */
     .agenda-left-panel-title {
       /* laid out here rather than with the d-flex/align-center utilities: in
          this skin align-center also sets text-align, which centred the caption */
       display: flex;
       align-items: center;
       padding: 0 16px 4px;
-      font-size: 13px;
-      font-weight: 500;
-      line-height: 1.4;
-    }
-
-    /* the empty state sits where a row would, at the same indent */
-    .agenda-left-panel-empty {
-      padding: 2px 16px 0;
-      font-size: 11px;
-      line-height: 1.4;
-      opacity: .8;
     }
 
     .agenda-left-panel-calendars {
