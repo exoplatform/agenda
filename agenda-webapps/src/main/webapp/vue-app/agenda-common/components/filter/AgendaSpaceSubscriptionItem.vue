@@ -55,7 +55,7 @@
         {{ $t(error) }}
       </div>
     </v-list-item-content>
-    <v-list-item-action class="my-0 ms-2 agenda-calendar-actions">
+    <v-list-item-action class="align-self-start mt-1 mb-0 ms-2 agenda-calendar-actions">
       <v-btn
         v-if="pending"
         :title="$t('agenda.space.settings.subscriptions.undo')"
@@ -63,9 +63,9 @@
         :disabled="disabled"
         class="agenda-space-subscription-restore"
         icon
-        x-small
+        small
         @click="$emit('restore')">
-        <v-icon size="14">fa-undo</v-icon>
+        <v-icon size="16">fa-undo</v-icon>
       </v-btn>
       <v-menu
         v-else
