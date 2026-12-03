@@ -80,9 +80,9 @@
             :title="$t('agenda.calendar.actions')"
             :disabled="disabled"
             icon
-            x-small
+            small
             v-on="on">
-            <v-icon size="14">fa-ellipsis-v</v-icon>
+            <v-icon size="16">fa-ellipsis-v</v-icon>
           </v-btn>
         </template>
         <v-list dense class="pa-0">

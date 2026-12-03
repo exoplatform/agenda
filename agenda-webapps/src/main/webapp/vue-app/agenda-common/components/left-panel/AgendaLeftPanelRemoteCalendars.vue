@@ -131,8 +131,8 @@
                     :title="$t('agenda.calendar.actions')"
                     :aria-label="actionsLabel(calendar)"
                     icon
-                    x-small>
-                    <v-icon size="14">fa-ellipsis-v</v-icon>
+                    small>
+                    <v-icon size="16">fa-ellipsis-v</v-icon>
                   </v-btn>
                 </template>
                 <v-list dense class="pa-0">
