@@ -1,14 +1,17 @@
 <template>
-  <v-list-item class="agenda-calendar-settings px-0">
+  <v-list-item class="agenda-calendar-settings hover-swap-parent hover-swap-touch-open px-0">
     <v-list-item-content :title="calendarDisplayName" class="flex-grow-1 pa-0 overflow-visible min-width-0">
       <v-checkbox
         v-model="checked"
         :color="calendarColor"
-        :label="calendarDisplayName"
-        class="agenda-calendar-settings-color ms-4"
+        class="agenda-calendar-settings-color min-width-0 ms-4"
         dense
         hide-details
-        @click="changeSelection" />
+        @click="changeSelection">
+        <template #label>
+          <span class="d-block text-no-wrap overflow-hidden pe-2 text-fade-end">{{ calendarDisplayName }}</span>
+        </template>
+      </v-checkbox>
     </v-list-item-content>
     <!--
       Only a real manager of the space gets the menu: its one entry manages the
@@ -18,90 +21,93 @@
       not acl.canEdit. No menu on a space calendar not saved yet (id 0): it has nothing
       a link could publish until it exists.
     -->
-    <v-list-item-action
-      v-if="canManageLink"
-      class="my-0 ms-2 agenda-calendar-actions">
-      <v-menu
-        :value="isRowMenuOpen('menu')"
-        content-class="agendaCalendarRowMenu"
-        offset-y
-        left
-        @input="toggleRowMenu('menu', $event)">
-        <template #activator="{ on, attrs }">
-          <v-btn
-            v-bind="attrs"
-            :title="$t('agenda.calendar.actions')"
-            icon
-            small
-            v-on="on">
-            <v-icon size="16">fa-ellipsis-v</v-icon>
-          </v-btn>
-        </template>
-        <v-list dense class="pa-0">
-          <!--
-            Publishing (EXO-90252): one entry naming the calendar's state and opening
-            the drawer, which is where a calendar is unpublished.
-          -->
-          <v-list-item
-            :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
-            @click="openCalendarLink(calendar)">
-            <v-list-item-title class="d-flex align-center">
-              <v-icon
-                v-if="linkStateOf(calendar) === 'published'"
-                size="14"
-                class="me-2 success--text">
-                fas fa-check
-              </v-icon>
-              <v-icon
-                v-else-if="linkStateOf(calendar) === 'stopped'"
-                size="14"
-                class="me-2 warning--text">
-                fas fa-exclamation-triangle
-              </v-icon>
-              {{ publishMenuLabel(calendar) }}
-            </v-list-item-title>
-          </v-list-item>
-          <!--
-            A space's subscribed calendars (EXO-90373): its managers add and
-            remove them in the drawer this entry opens. The same gate as
-            publishing, a real manager of the space, which the server applies too.
-          -->
-          <v-list-item
-            v-if="isSpaceCalendar"
-            class="agenda-space-subscriptions-action"
-            @click="openSpaceSubscriptions">
-            <v-list-item-title class="d-flex align-center">
-              <v-icon size="14" class="me-2">fas fa-rss</v-icon>
-              {{ $t('agenda.calendarSubscription.spaceMenu') }}
-            </v-list-item-title>
-          </v-list-item>
-        </v-list>
-      </v-menu>
-    </v-list-item-action>
-    <!--
-      A published calendar (EXO-90252) carries a small sign, so a calendar anyone
-      with its link can read does not look like the others; the colour and the
-      glyph tell a working link from one that stopped. At the end of the row,
-      to the right of the menu, which keeps its place while hidden. Same alignment
-      as the read-only lock of the Remote rows (EXO-90236), and the same
-      wrapper carrying the role and the label, since Vuetify hides a v-icon with
-      no click listener from assistive technology.
-    -->
-    <v-list-item-action
-      v-if="linkStateOf(calendar) !== 'none'"
-      class="my-0 ms-2 flex-grow-0 justify-center agenda-calendar-published-icon">
-      <span
-        :title="publishedTooltip(calendar)"
-        :aria-label="publishedTooltip(calendar)"
-        :class="`d-flex agenda-calendar-published-${linkStateOf(calendar)}`"
-        role="img">
-        <v-icon
-          :class="linkStateOf(calendar) !== 'published' && 'warning--text'"
-          size="14">
-          {{ linkStateOf(calendar) === 'published' ? 'fas fa-link' : 'fas fa-unlink' }}
-        </v-icon>
-      </span>
-    </v-list-item-action>
+    <div class="hover-swap-alt align-center">
+      <v-list-item-action
+        v-if="canManageLink"
+        class="my-0 agenda-calendar-actions">
+        <v-menu
+          :value="isRowMenuOpen('menu')"
+          content-class="agendaCalendarRowMenu"
+          offset-y
+          left
+          @input="toggleRowMenu('menu', $event)">
+          <template #activator="{ on, attrs }">
+            <v-btn
+              v-bind="attrs"
+              :title="$t('agenda.calendar.actions')"
+              icon
+              small
+              v-on="on">
+              <v-icon size="16">fa-ellipsis-v</v-icon>
+            </v-btn>
+          </template>
+          <v-list dense class="pa-0">
+            <!--
+              Publishing (EXO-90252): one entry naming the calendar's state and opening
+              the drawer, which is where a calendar is unpublished.
+            -->
+            <v-list-item
+              :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
+              @click="openCalendarLink(calendar)">
+              <v-list-item-title class="d-flex align-center">
+                <v-icon
+                  v-if="linkStateOf(calendar) === 'published'"
+                  size="14"
+                  class="me-2 success--text">
+                  fas fa-check
+                </v-icon>
+                <v-icon
+                  v-else-if="linkStateOf(calendar) === 'stopped'"
+                  size="14"
+                  class="me-2 warning--text">
+                  fas fa-exclamation-triangle
+                </v-icon>
+                {{ publishMenuLabel(calendar) }}
+              </v-list-item-title>
+            </v-list-item>
+            <!--
+              A space's subscribed calendars (EXO-90373): its managers add and
+              remove them in the drawer this entry opens. The same gate as
+              publishing, a real manager of the space, which the server applies too.
+            -->
+            <v-list-item
+              v-if="isSpaceCalendar"
+              class="agenda-space-subscriptions-action"
+              @click="openSpaceSubscriptions">
+              <v-list-item-title class="d-flex align-center">
+                <v-icon size="14" class="me-2">fas fa-rss</v-icon>
+                {{ $t('agenda.calendarSubscription.spaceMenu') }}
+              </v-list-item-title>
+            </v-list-item>
+          </v-list>
+        </v-menu>
+      </v-list-item-action>
+      <!--
+        A published calendar (EXO-90252) carries a small sign, so a calendar anyone
+        with its link can read does not look like the others; the colour and the
+        glyph tell a working link from one that stopped. At the end of the row,
+        to the right of the menu, and hidden with it until the row is hovered or
+        focused, so the name has the whole width at rest. Same alignment
+        as the read-only lock of the Remote rows (EXO-90236), and the same
+        wrapper carrying the role and the label, since Vuetify hides a v-icon with
+        no click listener from assistive technology.
+      -->
+      <v-list-item-action
+        v-if="linkStateOf(calendar) !== 'none'"
+        class="my-0 flex-grow-0 justify-center agenda-calendar-published-icon">
+        <span
+          :title="publishedTooltip(calendar)"
+          :aria-label="publishedTooltip(calendar)"
+          :class="`d-flex agenda-calendar-published-${linkStateOf(calendar)}`"
+          role="img">
+          <v-icon
+            :class="linkStateOf(calendar) !== 'published' && 'warning--text'"
+            size="14">
+            {{ linkStateOf(calendar) === 'published' ? 'fas fa-link' : 'fas fa-unlink' }}
+          </v-icon>
+        </span>
+      </v-list-item-action>
+    </div>
   </v-list-item>
 </template>
 
