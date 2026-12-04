@@ -53,7 +53,7 @@
           -->
           <v-list-item-action
             v-if="subscription.lastError"
-            class="my-0 flex-grow-0 justify-center">
+            class="my-0 ms-2 flex-grow-0 justify-center">
             <span
               :title="errorTooltip(subscription)"
               :aria-label="errorTooltip(subscription)"
