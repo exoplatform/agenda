@@ -160,7 +160,7 @@
                     <v-btn
                       :disabled="busy"
                       :title="$t('agenda.calendarShare.removeSharing')"
-                      :aria-label="$t('agenda.calendarShare.removeSharing')"
+                      :aria-label="$t('agenda.calendarShare.unshareOf', {0: share.displayName || share.username})"
                       class="agenda-calendar-share-unshare"
                       icon
                       small
