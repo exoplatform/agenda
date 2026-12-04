@@ -122,6 +122,9 @@
                 </template>
                 <v-list dense class="pa-0">
                   <v-list-item @click="editCalendar(calendar)">
+                    <v-list-item-icon class="me-3 justify-center">
+                      <v-icon size="16" class="icon-default-color">fas fa-edit</v-icon>
+                    </v-list-item-icon>
                     <v-list-item-title>{{ $t('agenda.calendar.edit') }}</v-list-item-title>
                   </v-list-item>
                   <!--
@@ -134,6 +137,9 @@
                     v-for="action in actionsOf(calendar)"
                     :key="action.id"
                     @click="runConnectorAction(action, calendar)">
+                    <v-list-item-icon class="me-3 justify-center">
+                      <v-icon size="16" class="icon-default-color">fa fa-share</v-icon>
+                    </v-list-item-icon>
                     <v-list-item-title>{{ action.label }}</v-list-item-title>
                   </v-list-item>
                   <!--
@@ -148,14 +154,17 @@
                     v-if="canShare(calendar)"
                     class="agenda-calendar-share-action"
                     @click="openCalendarShare(calendar)">
+                    <v-list-item-icon class="me-3 justify-center">
+                      <v-icon size="16" class="icon-default-color">fa fa-share</v-icon>
+                    </v-list-item-icon>
                     <v-list-item-title class="d-flex align-center">
+                      {{ isShared(calendar) ? $t('agenda.calendarShare.menuShared') : $t('agenda.calendarShare.menu') }}
                       <v-icon
                         v-if="isShared(calendar)"
                         size="14"
-                        class="me-2 success--text">
+                        class="ms-2 success--text">
                         fas fa-check
                       </v-icon>
-                      {{ isShared(calendar) ? $t('agenda.calendarShare.menuShared') : $t('agenda.calendarShare.menu') }}
                     </v-list-item-title>
                   </v-list-item>
                   <!--
@@ -167,25 +176,31 @@
                   <v-list-item
                     :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
                     @click="openCalendarLink(calendar)">
+                    <v-list-item-icon class="me-3 justify-center">
+                      <v-icon size="16" class="icon-default-color">fas fa-paper-plane</v-icon>
+                    </v-list-item-icon>
                     <v-list-item-title class="d-flex align-center">
+                      {{ publishMenuLabel(calendar) }}
                       <v-icon
                         v-if="linkStateOf(calendar) === 'published'"
                         size="14"
-                        class="me-2 success--text">
+                        class="ms-2 success--text">
                         fas fa-check
                       </v-icon>
                       <v-icon
                         v-else-if="linkStateOf(calendar) === 'stopped'"
                         size="14"
-                        class="me-2 warning--text">
+                        class="ms-2 warning--text">
                         fas fa-exclamation-triangle
                       </v-icon>
-                      {{ publishMenuLabel(calendar) }}
                     </v-list-item-title>
                   </v-list-item>
                   <v-list-item
                     v-if="!calendar.system"
                     @click="confirmDelete(calendar)">
+                    <v-list-item-icon class="me-3 justify-center">
+                      <v-icon size="16" class="error-color">fas fa-trash</v-icon>
+                    </v-list-item-icon>
                     <v-list-item-title class="error--text">{{ $t('agenda.calendar.delete') }}</v-list-item-title>
                   </v-list-item>
                 </v-list>
