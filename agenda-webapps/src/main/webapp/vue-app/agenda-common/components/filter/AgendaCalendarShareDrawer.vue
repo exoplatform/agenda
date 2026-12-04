@@ -136,13 +136,21 @@
                             <v-icon size="10" class="ms-1">fas fa-caret-down</v-icon>
                           </button>
                         </template>
-                        <v-list dense>
+                        <v-list dense class="pa-0">
                           <v-list-item
                             v-for="level in accessLevels"
                             :key="level"
                             :class="`agenda-calendar-share-access-${level.toLowerCase()}`"
                             @click="changeLevel(share, level)">
+                            <v-list-item-icon class="me-3 justify-center">
+                              <v-icon size="16" class="icon-default-color">{{ levelIcon(level) }}</v-icon>
+                            </v-list-item-icon>
                             <v-list-item-title>{{ levelLabel(level) }}</v-list-item-title>
+                            <v-list-item-icon
+                              v-if="levelOf(share) === level"
+                              class="ms-3 justify-center agenda-calendar-share-access-current">
+                              <v-icon size="16" class="icon-default-color">fas fa-check</v-icon>
+                            </v-list-item-icon>
                           </v-list-item>
                         </v-list>
                       </v-menu>
@@ -151,13 +159,13 @@
                   <v-list-item-action class="d-flex flex-row align-center my-0">
                     <v-btn
                       :disabled="busy"
-                      :title="$t('agenda.calendarShare.unshare')"
-                      :aria-label="$t('agenda.calendarShare.unshareOf', {0: share.displayName || share.username})"
+                      :title="$t('agenda.calendarShare.removeSharing')"
+                      :aria-label="$t('agenda.calendarShare.removeSharing')"
                       class="agenda-calendar-share-unshare"
                       icon
                       small
                       @click="confirmUnshare(share)">
-                      <v-icon size="16">fas fa-times</v-icon>
+                      <v-icon size="16" class="error-color">fas fa-times</v-icon>
                     </v-btn>
                   </v-list-item-action>
                 </v-list-item>
@@ -214,17 +222,6 @@
               </v-list>
             </template>
           </template>
-        </div>
-      </template>
-      <template slot="footer">
-        <div class="d-flex">
-          <v-spacer />
-          <v-btn
-            :disabled="busy"
-            class="btn agenda-calendar-share-close"
-            @click="close">
-            {{ $t('agenda.button.close') }}
-          </v-btn>
         </div>
       </template>
     </exo-drawer>
@@ -426,14 +423,6 @@ export default {
       return this.load();
     },
     /**
-     * Closes the drawer.
-     *
-     * @returns {void}
-     */
-    close() {
-      this.$refs.calendarShareDrawer.close();
-    },
-    /**
      * Forgets the calendar once the drawer is closed.
      *
      * @returns {void}
@@ -505,6 +494,13 @@ export default {
      */
     levelLabel(level) {
       return level === 'EDIT' ? this.$t('agenda.calendarShare.access.edit') : this.$t('agenda.calendarShare.access.view');
+    },
+    /**
+     * @param {String} level the level name
+     * @returns {String} the icon of that level in the menu
+     */
+    levelIcon(level) {
+      return level === 'EDIT' ? 'fas fa-edit' : 'fas fa-eye';
     },
     /**
      * @param {Object} share the share
