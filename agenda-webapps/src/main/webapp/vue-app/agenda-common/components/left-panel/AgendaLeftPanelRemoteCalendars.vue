@@ -115,7 +115,7 @@
               the focus on the menu button is what reveals it, and the button carries
               its own label.
             -->
-            <div class="hover-swap-parent hover-swap-touch-open">
+            <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
               <div class="hover-swap-alt align-center">
                 <v-list-item-action
                   v-if="canHide(calendar)"

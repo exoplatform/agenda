@@ -62,7 +62,7 @@
               <v-icon size="14" class="warning--text">fas fa-exclamation-triangle</v-icon>
             </span>
           </v-list-item-action>
-          <div class="hover-swap-parent hover-swap-touch-open">
+          <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
             <div class="hover-swap-alt align-center">
               <v-list-item-action class="ma-0 agenda-calendar-actions">
                 <v-menu
