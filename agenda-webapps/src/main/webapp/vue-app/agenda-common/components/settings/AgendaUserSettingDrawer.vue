@@ -16,7 +16,7 @@
         flat>
         <v-layout class="ma-5 mt-4 d-flex flex-column">
           <div class="d-flex flex-column mb-1">
-            <div class="mb-3 text-header">{{ $t('agenda.settings.drawer.label.displayOptions') }}</div>
+            <div class="mb-3 text-title">{{ $t('agenda.settings.drawer.label.displayOptions') }}</div>
             <div class="mb-2 font-weight-bold">{{ $t('agenda.settings.drawer.label.DefaultView') }}</div>
             <v-radio-group
               v-model="userSettingsForm.agendaDefaultView"
@@ -35,7 +35,7 @@
           </div>
           <div class="d-flex flex-column mb-1">
             <div class="mb-1 font-weight-bold">{{ $t('agenda.settings.drawer.label.weekDisplayOption') }}</div>
-            <label class="switch-label-text mt-1 text-subtitle-1">{{ $t('agenda.settings.drawer.label.WeekStartOn') }}:</label>
+            <label class="switch-label-text mt-1 text-body font-weight-bold">{{ $t('agenda.settings.drawer.label.WeekStartOn') }}:</label>
             <select
               v-model="userSettingsForm.agendaWeekStartOn"
               max-height="34"
@@ -49,12 +49,12 @@
             </select>
           </div>
           <div class="d-flex flex-row mt-3">
-            <label class="switch-label-text text-subtitle-1">{{ $t('agenda.settings.drawer.label.showWorkingTime') }}:</label>
+            <label class="switch-label-text text-body font-weight-bold">{{ $t('agenda.settings.drawer.label.showWorkingTime') }}:</label>
             <v-spacer />
             <v-switch v-model="userSettingsForm.showWorkingTime" class="mt-0 me-n1 agenda-settings-input" />
           </div>
           <div v-if="userSettingsForm.showWorkingTime" class="d-flex flex-row">
-            <label class="switch-label-text text-subtitle-1">{{ $t('agenda.settings.drawer.label.workedDaysNumber') }}:</label>
+            <label class="switch-label-text text-body font-weight-bold">{{ $t('agenda.settings.drawer.label.workedDaysNumber') }}:</label>
             <v-spacer />
             <number-input
               v-model="userSettingsForm.workedDaysNumber"
@@ -64,7 +64,7 @@
               editable /> 
           </div>
           <div v-if="userSettingsForm.showWorkingTime">
-            <label class="switch-label-text text-subtitle-1">{{ $t('agenda.settings.label.workHours') }}:</label>
+            <label class="switch-label-text text-body font-weight-bold">{{ $t('agenda.settings.label.workHours') }}:</label>
             <div class="workingTime d-flex flex-row align-center">
               <div class="ms-n4">
                 <time-picker
@@ -72,7 +72,7 @@
                   v-model="userSettingsForm.workingTimeStart"
                   :interval-minutes="60" />
               </div>
-              <label class="switch-label-text mx-3 text-subtitle-1">{{ $t('agenda.label.to') }}</label>
+              <label class="switch-label-text mx-3 text-body">{{ $t('agenda.label.to') }}</label>
               <div class="ms-n4">
                 <time-picker
                   class="agenda-settings-input"

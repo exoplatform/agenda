@@ -7,7 +7,7 @@
       {{ $t('agenda.schedulingConflict') }}
     </template>
     <template slot="content">
-      <div v-if="dateOption" class="text-center text-subtitle-2 font-weight-bold pt-2">
+      <div v-if="dateOption" class="text-center text-body font-weight-bold pt-2">
         <div class="d-inline-flex">
           <date-format
             :value="dateOption.start"
