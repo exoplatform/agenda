@@ -101,7 +101,7 @@
           </v-list>
         </v-menu>
       </div>
-      <agenda-personal-calendar-list class="agenda-left-panel-calendars" />
+      <agenda-personal-calendar-list class="agenda-left-panel-calendars specific-scrollbar" />
     </section>
     <!--
       One section per connected remote provider that lists calendars (Google,
@@ -183,7 +183,7 @@
         ref="calendarList"
         :value="selectedOwnerIds"
         :keyword="spaceQuery"
-        class="agenda-left-panel-calendars"
+        class="agenda-left-panel-calendars specific-scrollbar"
         compact
         @input="changeSelection" />
     </section>
