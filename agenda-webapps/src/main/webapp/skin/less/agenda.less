@@ -191,6 +191,30 @@
   .agendaPeriodMenu {
     z-index: 1100 !important;
   }
+  /* A calendar's name is its checkbox's label, and the same lists are mounted
+     in the left panel and in the Filter calendars drawer, which the platform
+     moves outside the agenda application: written at this level, the rule
+     reaches both. A long name — a connected account publishes its address
+     inside the name — stays on one line and ends with an ellipsis rather than
+     wrapping, widening the row or spilling over its icons, the row content
+     letting the checkbox halo overflow. The selector outranks Vuetify's
+     inline-flex label of a selection control */
+  .agenda-calendar-settings-color {
+    min-width: 0;
+
+    .v-input__slot {
+      min-width: 0;
+    }
+
+    &.v-input .v-input__slot > .v-label {
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
   .agenda-application {
     .agenda-body {
       min-height: ~"calc(100vh - 200px)";
@@ -256,29 +280,6 @@
          on its end side, and the label adds 4px on its start side */
       label {
         margin-inline-start: 4px;
-      }
-
-      /* A calendar's name is this checkbox's label wherever the row is
-         rendered, and the same three lists are mounted in two places: the
-         left panel and the filter drawer. The ellipsis used to be scoped to
-         the panel, so in the drawer a long name — a connected account
-         publishes its address inside the name — wrapped onto a second line
-         and widened the row instead. Same name, same failure, other
-         direction; the rule belongs on the row, not on one of its two
-         hosts. The panel keeps only its own type scale below. */
-      min-width: 0;
-
-      .v-input__slot {
-        min-width: 0;
-      }
-
-      .v-label {
-        display: block;
-        min-width: 0;
-        max-width: 100%;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
       }
     }
     .settingsIcon {
