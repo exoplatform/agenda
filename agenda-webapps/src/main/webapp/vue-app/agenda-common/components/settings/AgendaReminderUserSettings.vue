@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="d-flex mt-6 mb-4 ">
-      <div class="text-header ma-auto ">{{ $t('agenda.label.defaultReminders') }}</div>
+      <div class="text-title ma-auto ">{{ $t('agenda.label.defaultReminders') }}</div>
       <v-spacer />
       <v-btn
         v-if="canAddReminder"

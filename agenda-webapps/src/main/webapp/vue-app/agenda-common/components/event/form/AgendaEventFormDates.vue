@@ -120,7 +120,7 @@
           class="readonly-event">
           <p
             :title="storeEventTitle(eventObj.event)"
-            class="text-truncate my-auto ms-2 caption font-weight-bold d-flex">
+            class="text-truncate my-auto ms-2 text-subtitle-font-size font-weight-bold d-flex">
             <span class="text-truncate me-auto">{{ eventObj.event.summary }}</span>
             <v-icon
               v-if="eventObj.event.dateOption"
