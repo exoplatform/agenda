@@ -252,8 +252,10 @@
       i {
         font-size: 24px;
       }
+      /* 12px between the box and the name: Vuetify puts 8px after the box,
+         on its end side, and the label adds 4px on its start side */
       label {
-        margin-left: 12px;
+        margin-inline-start: 4px;
       }
 
       /* A calendar's name is this checkbox's label wherever the row is
