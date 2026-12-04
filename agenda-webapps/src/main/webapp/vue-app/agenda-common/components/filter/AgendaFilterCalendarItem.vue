@@ -1,6 +1,6 @@
 <template>
   <v-list-item class="agenda-calendar-settings px-0">
-    <v-list-item-content :title="calendarDisplayName" class="flex-grow-1 pa-0">
+    <v-list-item-content :title="calendarDisplayName" class="flex-grow-1 pa-0 overflow-visible min-width-0">
       <v-checkbox
         v-model="checked"
         :color="calendarColor"
