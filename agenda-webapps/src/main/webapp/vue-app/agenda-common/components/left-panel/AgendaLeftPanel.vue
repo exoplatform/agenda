@@ -93,9 +93,15 @@
           </template>
           <v-list dense class="pa-0">
             <v-list-item class="agenda-left-panel-add-calendar" @click="openPersonalCalendarDrawer">
+              <v-list-item-icon class="me-3 justify-center">
+                <v-icon size="16" class="icon-default-color">fas fa-calendar-plus</v-icon>
+              </v-list-item-icon>
               <v-list-item-title>{{ $t('agenda.calendar.addCalendar') }}</v-list-item-title>
             </v-list-item>
             <v-list-item class="agenda-left-panel-subscribe" @click="openSubscriptionDrawer">
+              <v-list-item-icon class="me-3 justify-center">
+                <v-icon size="16" class="icon-default-color">fas fa-rss</v-icon>
+              </v-list-item-icon>
               <v-list-item-title>{{ $t('agenda.calendarSubscription.add') }}</v-list-item-title>
             </v-list-item>
           </v-list>
