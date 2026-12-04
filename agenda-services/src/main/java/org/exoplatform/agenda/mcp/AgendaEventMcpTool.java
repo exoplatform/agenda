@@ -140,6 +140,12 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private static final String                MSG_NOT_SCOPE_SPACE                  =
                                                                                   "Space with id %s isn't the space this call is limited to";
 
+  private static final String                MSG_NOT_SPACE_MEMBER                 =
+                                                                                  "User '%s' isn't a member of the space with id %s, so their availability isn't read for it";
+
+  private static final String                MSG_AVAILABILITY_SPACE_NOT_FOUND     =
+                                                                                  "Space with id %s doesn't exist";
+
   private static final String                MSG_SCOPE_UNREADABLE                 =
                                                                                   "The space this call is limited to can't be read, so it can't name a user or a space";
 
@@ -925,6 +931,49 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   }
 
   /**
+   * Checks the users an availability read asks about are members of the space
+   * it names, which the caller must be able to reach: the read answers about
+   * the people of that space only. A call limited to a space reads that space
+   * (the space scope fills it in, and refuses another), so a digital worker
+   * reads the availability of its space's members only; it is checked again
+   * here, and a limited call with no space, another space, or an identity
+   * that can't be read is refused. A call that isn't limited and names no
+   * space is not checked. The whole call is refused on the first user who
+   * isn't a member, never answered for the others.
+   *
+   * @param spaceId the space the call names, null for none
+   * @param usernames the users it asks about
+   * @throws IllegalAccessException when one of them isn't a member of the
+   *           space, the caller can't reach it, or the call is limited to
+   *           another space or its identity can't be read
+   */
+  private void checkSpaceMembers(Long spaceId, List<String> usernames) throws IllegalAccessException {
+    Long scopeSpaceId;
+    try {
+      scopeSpaceId = getScopeSpaceId();
+    } catch (IllegalStateException e) {
+      throw new IllegalAccessException(MSG_SCOPE_UNREADABLE);
+    }
+    if (scopeSpaceId != null && !scopeSpaceId.equals(spaceId)) {
+      throw new IllegalAccessException(MSG_NOT_SCOPE_SPACE.formatted(spaceId));
+    }
+    if (spaceId == null) {
+      return;
+    }
+    Space space = spaceService.getSpaceById(spaceId);
+    if (space == null) {
+      throw new IllegalArgumentException(MSG_AVAILABILITY_SPACE_NOT_FOUND.formatted(spaceId));
+    } else if (!userAcl.hasAccessPermission(SpaceAclPlugin.OBJECT_TYPE, String.valueOf(spaceId), getCurrentUserAclIdentity())) {
+      throw new IllegalAccessException(MSG_USER_NOT_ALLOWED_TO_ACCESS_SPACE.formatted(spaceId));
+    }
+    for (String username : usernames) {
+      if (!spaceService.isMember(space, username)) {
+        throw new IllegalAccessException(MSG_NOT_SPACE_MEMBER.formatted(username, spaceId));
+      }
+    }
+  }
+
+  /**
    * Checks the space a call limited to a space invites is that space itself.
    * A call that isn't limited is not checked; one whose identity can't be
    * read is refused.
@@ -1006,18 +1055,29 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * disclose their busy time to the caller is refused, not silently omitted:
    * an omitted user would read as one with nothing in their calendar.
    *
+   * With a space, every user must be one of its members ({@link #checkSpaceMembers}).
+   *
    * @param usernames the users to report on
    * @param start window start, RFC3339
    * @param end window end, RFC3339
+   * @param spaceId the space whose members the users must all be, null for
+   *          none; a call limited to a space always has that space
    * @return one entry per username that resolved to an identity
-   * @throws IllegalAccessException when the caller may not read one of them
+   * @throws IllegalAccessException when the caller may not read one of them,
+   *           one of them isn't a member of the space, the caller can't reach
+   *           the space, or the call is limited to another space or its
+   *           identity can't be read
+   * @throws IllegalArgumentException when a mandatory argument is missing or
+   *           invalid, or the space doesn't exist
    */
   public List<AvailabilityModel> getAvailability(List<String> usernames,
                                                  String start,
-                                                 String end) throws IllegalAccessException {
+                                                 String end,
+                                                 Long spaceId) throws IllegalAccessException {
     if (CollectionUtils.isEmpty(usernames)) {
       throw new IllegalArgumentException("Parameter 'usernames' is mandatory");
     }
+    checkSpaceMembers(spaceId, usernames);
     Map<Long, String> usernamesByIdentityId = resolveUsers(usernames);
     if (usernamesByIdentityId.isEmpty()) {
       return List.of();
@@ -1049,17 +1109,26 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param windowEnd latest acceptable end, RFC3339
    * @param constraints optional free text; "mornings" and "afternoons" are
    *          honoured
+   * @param spaceId the space whose members the attendees must all be, null
+   *          for none; a call limited to a space always has that space
    * @return the candidate slots, earliest first
-   * @throws IllegalAccessException when the caller may not read one attendee
+   * @throws IllegalAccessException when the caller may not read one of them,
+   *           one of them isn't a member of the space, the caller can't reach
+   *           the space, or the call is limited to another space or its
+   *           identity can't be read
+   * @throws IllegalArgumentException when a mandatory argument is missing or
+   *           invalid, or the space doesn't exist
    */
   public List<TimeBlockModel> suggestMeetingTime(List<String> attendees,
                                                  Integer durationMinutes,
                                                  String windowStart,
                                                  String windowEnd,
-                                                 String constraints) throws IllegalAccessException {
+                                                 String constraints,
+                                                 Long spaceId) throws IllegalAccessException {
     if (CollectionUtils.isEmpty(attendees)) {
       throw new IllegalArgumentException(MSG_PARAMETER_ATTENDEE_IS_MANDATORY);
     }
+    checkSpaceMembers(spaceId, attendees);
     if (durationMinutes == null || durationMinutes <= 0) {
       throw new IllegalArgumentException("Parameter 'duration_minutes' must be a positive number of minutes");
     }
