@@ -42,7 +42,7 @@
         -->
         <v-list-item-content
           :title="calendarTooltip(calendar)"
-          class="flex-grow-1 pa-0">
+          class="flex-grow-1 pa-0 overflow-visible min-width-0">
           <v-checkbox
             :input-value="isDisplayed(calendar)"
             :color="calendar.color"
