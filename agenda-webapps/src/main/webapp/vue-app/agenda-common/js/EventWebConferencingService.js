@@ -9,12 +9,21 @@ export function getAllProviders(spaceIdentityId) {
     .then(enabled => enabled && global.webConferencing.getAllProviders(spaceIdentityId,true) || null);
 }
 
+// the lookup of a call never settles when no connector registered its provider on the page
+const CALL_DELETE_TIMEOUT = 5000;
+
 export function deleteEventWebConferencing(event,conference) {
   const providerType = conference && conference.type;
-  if (!providerType || !global.webConferencing || !global.webConferencing.deleteCall || !conference.url) {
+  // a conference saved as a link names no provider to look its call up with, and that lookup would never answer
+  if (!providerType || providerType === 'manual' || !global.webConferencing || !global.webConferencing.deleteCall || !conference.url) {
     return Promise.resolve(null);
   }
-  return deleteConference(event, conference);
+  let timer;
+  const timeout = new Promise((resolve, reject) => {
+    timer = window.setTimeout(() => reject(new Error(`The call of ${conference.url} was not deleted in time`)), CALL_DELETE_TIMEOUT);
+  });
+  return Promise.race([Promise.resolve(deleteConference(event, conference)), timeout])
+    .finally(() => window.clearTimeout(timer));
 }
 
 export function saveEventWebConferencing(event, conference) {
@@ -52,7 +61,7 @@ function deleteConference(event, conference) {
         // The call is already deleted or inexistant
         return;
       }
-      return global.webConferencing.deleteCall(callId, conference.type);
+      return global.webConferencing.deleteCall(callId, conference.type, event.id || null);
     });
 }
 
@@ -67,6 +76,9 @@ function createConference(event, conference) {
         title: event.summary,
         owner: event.calendar.owner.id,
         ownerType: 'space_event',
+        // the call of a saved event is set up by whoever may edit that event; a date of a series not saved on its own has
+        // id 0, and its call is the series' one
+        eventId: event.id || event.parent && event.parent.id || null,
         provider: conference.type,
         participants: participants && participants.join(';') || null,
         spaces: spaces && spaces.join(';') || null,
@@ -102,6 +114,9 @@ function updateConference(event, conference) {
         title: event.summary,
         owner: event.calendar.owner.id,
         ownerType: 'space_event',
+        // the call of a saved event is set up by whoever may edit that event; a date of a series not saved on its own has
+        // id 0, and its call is the series' one
+        eventId: event.id || event.parent && event.parent.id || null,
         provider: conference.type,
         participants: participants && participants.join(';') || null,
         spaces: spaces && spaces.join(';') || null,
