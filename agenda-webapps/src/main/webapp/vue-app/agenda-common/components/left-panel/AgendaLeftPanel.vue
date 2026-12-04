@@ -29,7 +29,7 @@
       :first-day-of-week="firstDayOfWeek"
       :locale="language"
       color="primary"
-      class="agenda-left-panel-mini-calendar"
+      class="agenda-left-panel-mini-calendar date-picker-subtitle"
       no-title
       flat
       full-width
