@@ -34,7 +34,7 @@
           v-for="subscription in subscriptions"
           :key="subscription.id"
           class="agenda-calendar-settings px-0 agenda-subscribed-calendar">
-          <v-list-item-content :title="subscription.name" class="flex-grow-1 pa-0">
+          <v-list-item-content :title="subscription.name" class="flex-grow-1 pa-0 overflow-visible min-width-0">
             <v-checkbox
               :input-value="isDisplayed(subscription)"
               :color="subscription.color"
