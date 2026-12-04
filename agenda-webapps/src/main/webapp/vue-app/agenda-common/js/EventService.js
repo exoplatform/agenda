@@ -259,7 +259,9 @@ export function splitEvent(seriesId, event, delta, splitFrom, sendInvitation, co
 
   return Promise.all(saveWebConferencePromises)
     .catch(e => {
-      console.error('Error saving web conferencing, delete them', e);
+      console.error('Error saving web conferencing, keep the conferences that already have a link', e);
+      // a conference that already has a link is kept, or the server would delete it with the event's save
+      return (event.conferences || []).filter(conference => conference && conference.url);
     })
     .then(conferences => {
       event.conferences = conferences && conferences.filter(conference => !!conference);
@@ -325,7 +327,9 @@ export function createEvent(event, confirmClose) {
 
   return Promise.all(saveWebConferencePromises)
     .catch(e => {
-      console.error('Error saving web conferencing, delete them', e);
+      console.error('Error saving web conferencing, keep the conferences that already have a link', e);
+      // a conference that already has a link is kept, or the server would delete it with the event's save
+      return (event.conferences || []).filter(conference => conference && conference.url);
     })
     .then(conferences => {
       event.conferences = conferences && conferences.filter(conference => !!conference);
@@ -366,7 +370,9 @@ export function updateEvent(event, confirmClose) {
 
   return Promise.all(saveWebConferencePromises)
     .catch(e => {
-      console.error('Error updating web conferencing, delete them', e);
+      console.error('Error saving web conferencing, keep the conferences that already have a link', e);
+      // a conference that already has a link is kept, or the server would delete it with the event's save
+      return (event.conferences || []).filter(conference => conference && conference.url);
     })
     .then(conferences => {
       event.conferences = conferences && conferences.filter(conference => !!conference);
@@ -542,22 +548,27 @@ export function deleteEvent(eventId, delay) {
   if (delay > 0) {
     localStorage.setItem('agendaDeletedEvents', eventId);
   }
-  return fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/v1/agenda/events/${eventId}?timeZoneId=${USER_TIMEZONE_ID}&delay=${delay || 0}`, {
-    method: 'DELETE',
-    credentials: 'include',
-  })
+  // the calls of the event are deleted while the event exists, as whoever may delete the event may delete them then;
+  // a call that cannot be deleted, or not in time, does not keep the event
+  let conferenceDeleted = false;
+  return getEventById(eventId, 'conferences')
+    .then(event => Promise.all(getDeleteAllWebConferencesPromises(event)
+      .map(promise => promise
+        .then(() => {
+          conferenceDeleted = true;
+        })
+        .catch(e => console.error('Error deleting a web conference of the event', e)))))
+    .catch(e => console.error('Error reading the web conferences of the event to delete', e))
+    .then(() => fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/v1/agenda/events/${eventId}?timeZoneId=${USER_TIMEZONE_ID}&delay=${delay || 0}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }))
     .then((resp) => {
       if (resp && resp.ok) {
         return resp.json();
       } else {
+        console.error(conferenceDeleted ? `The event ${eventId} was not deleted, its web conferences were` : `The event ${eventId} was not deleted`);
         throw new Error('Error deleting event');
-      }
-    })
-    .then(event => {
-      if (event) {
-        const deleteAllWebConferencesPromises = getDeleteAllWebConferencesPromises(event);
-        return Promise.all(deleteAllWebConferencesPromises)
-          .finally(() => event);
       }
     });
 }
