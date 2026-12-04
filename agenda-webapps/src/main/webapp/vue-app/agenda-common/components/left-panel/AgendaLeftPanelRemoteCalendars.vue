@@ -61,7 +61,7 @@
       </div>
       <!-- The panel's indent lives on this wrapper, not on the list: Vuetify's
            pa-0 is !important and would wipe it off the list itself. -->
-      <div class="agenda-left-panel-calendars">
+      <div class="agenda-left-panel-calendars specific-scrollbar">
         <v-list
           class="pa-0"
           dense>
