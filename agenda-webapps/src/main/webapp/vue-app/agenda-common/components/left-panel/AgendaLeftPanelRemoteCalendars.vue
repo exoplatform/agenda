@@ -141,6 +141,9 @@
                     </template>
                     <v-list dense class="pa-0">
                       <v-list-item class="agenda-shared-calendar-hide" @click="hideCalendar(calendar)">
+                        <v-list-item-icon class="me-3 justify-center">
+                          <v-icon size="16" class="icon-default-color">fas fa-eye-slash</v-icon>
+                        </v-list-item-icon>
                         <v-list-item-title>{{ $t('agenda.leftPanel.hideSharedCalendar') }}</v-list-item-title>
                       </v-list-item>
                     </v-list>
