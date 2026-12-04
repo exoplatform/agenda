@@ -94,10 +94,12 @@ class AgendaToolDefinitionUpgradesTest {
                         "532f8f3b5a6c0903911054d1eebddd85103953bc5e965fa45bbbeedadb027a61",
                         "7b0ef6ec93441d7077beff0244375f1ea3693fa46790245c057515c3b0f5a69b",
                         "a551b4b00d7810aa15c7dfeb2249ff2affa219dc329e1cc4a9c6575af1fd8d08",
+                        "b066fb64fc109f40b874f2fdd28186ffbb83ee0351e03112000bcc70b08d51bd",
                         "e8cd717813f0f85615899622847a644476b72a6114833737338399406a656924")),
       Map.entry("suggest_meeting_time",
                 List.of(
                         "2392a63794c57483e0e867d90eb5ec74204eb9d538b466bad609ae553e869a1e",
+                        "5cf3e7749d007d5abc654c66aeb97cdd60e8527c77b7d0dee02984f4151bc157",
                         "8f9aedfd5c69678db3c08865d0024941d4799247b47950baa9b5a1a64c94add5",
                         "8fb26d16785cb0effcd822bd835f7b663ec01ca00979a60dbb272a2bad1ab53e",
                         "d9900e99254793c0bee58f452f1d5fcf27c44f4cf2e12ccaea0ebace92edec98")),
@@ -107,8 +109,10 @@ class AgendaToolDefinitionUpgradesTest {
 
   /**
    * The definition of each changed tool on feature/rtd at 5ef3fd059, the one
-   * an instance of that line stored: a copy of the upgrades file that lists
-   * a wrong digest misses it.
+   * an instance of that line stored, and for get_availability and
+   * suggest_meeting_time at 92a088b0e, the one before their space_id
+   * (EXO-96257): a copy of the upgrades file that lists a wrong digest
+   * misses it.
    */
   private static final Map<String, String>       BASE_DEFINITIONS    = Map.ofEntries(
       Map.entry("get_agenda_events",
@@ -124,9 +128,9 @@ class AgendaToolDefinitionUpgradesTest {
       Map.entry("create_date_poll",
                 "0f1308be9f30849abc6d6862b882f517f4e770b7575627f7c3713a0bd96a272e"),
       Map.entry("get_availability",
-                "e8cd717813f0f85615899622847a644476b72a6114833737338399406a656924"),
+                "b066fb64fc109f40b874f2fdd28186ffbb83ee0351e03112000bcc70b08d51bd"),
       Map.entry("suggest_meeting_time",
-                "d9900e99254793c0bee58f452f1d5fcf27c44f4cf2e12ccaea0ebace92edec98"),
+                "5cf3e7749d007d5abc654c66aeb97cdd60e8527c77b7d0dee02984f4151bc157"),
       Map.entry("get_schedule_conflicts",
                 "71239d23ba473a523e558c0b9fc961a06c91e0ec8530aa963d414a44596e0b3c"),
       Map.entry("search_agenda_events",
