@@ -495,13 +495,13 @@ class AgendaEventMcpToolTest {
 
   @Test
   void getAvailabilityWithoutUsernamesFails() {
-    assertThrows(IllegalArgumentException.class, () -> tool.getAvailability(Collections.emptyList(), "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"));
+    assertThrows(IllegalArgumentException.class, () -> tool.getAvailability(Collections.emptyList(), "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", null));
   }
 
   @Test
   void suggestMeetingTimeWithoutDurationFails() {
     assertThrows(IllegalArgumentException.class,
-                 () -> tool.suggestMeetingTime(List.of("john"), 0, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", null));
+                 () -> tool.suggestMeetingTime(List.of("john"), 0, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", null, null));
   }
 
   @Test
@@ -1356,7 +1356,7 @@ class AgendaEventMcpToolTest {
     when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(List.of(a, b, c));
 
     List<AvailabilityModel> result =
-                                    tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z");
+                                    tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", null);
 
     assertEquals(1, result.size());
     AvailabilityModel availability = result.get(0);
@@ -1374,7 +1374,7 @@ class AgendaEventMcpToolTest {
     when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(List.of(fullyBusy));
 
     List<AvailabilityModel> result =
-                                    tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T10:00:00Z");
+                                    tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T10:00:00Z", null);
 
     assertEquals(1, result.size());
     assertTrue(result.get(0).getFree().isEmpty());
@@ -1385,7 +1385,7 @@ class AgendaEventMcpToolTest {
     when(identityManager.getOrCreateUserIdentity("ghost")).thenReturn(null);
 
     List<AvailabilityModel> result =
-                                    tool.getAvailability(List.of("ghost"), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z");
+                                    tool.getAvailability(List.of("ghost"), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", null);
 
     assertTrue(result.isEmpty());
   }
@@ -1408,7 +1408,7 @@ class AgendaEventMcpToolTest {
                                                                                                            EventStatus.CONFIRMED)));
 
     assertThrows(IllegalAccessException.class,
-                 () -> tool.getAvailability(List.of("colleague"), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z"));
+                 () -> tool.getAvailability(List.of("colleague"), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", null));
   }
 
   @Test
@@ -1426,7 +1426,74 @@ class AgendaEventMcpToolTest {
                                                30,
                                                "2026-07-20T09:00:00Z",
                                                "2026-07-20T13:00:00Z",
-                                               null));
+                                               null, null));
+  }
+
+  /**
+   * Under a space scope, availability is read for the members of that space
+   * only: the call names the scope's space (the space scope fills it in),
+   * every user asked about is a member, and the whole call is refused on the
+   * first who isn't, before any calendar is read. Another space, no space, or
+   * an identity that can't be read is refused too.
+   * Mutants: the member check removed; the scope comparison removed; an
+   * unreadable identity taken as unlimited.
+   */
+  @Test
+  void availabilityUnderASpaceScopeIsReadForItsMembersOnly() throws Exception {
+    org.exoplatform.social.core.space.model.Space space = Mockito.mock(org.exoplatform.social.core.space.model.Space.class);
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.isMember(space, USERNAME)).thenReturn(true);
+    when(spaceService.isMember(space, "outsider")).thenReturn(false);
+    when(userAcl.hasAccessPermission(any(), eq(String.valueOf(SPACE_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(Collections.emptyList());
+    scopeSpaceId = SPACE_ID;
+
+    assertEquals(1, tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", SPACE_ID).size());
+    assertEquals(8,
+                 tool.suggestMeetingTime(List.of(USERNAME), 30, "2026-07-20T09:00:00Z", "2026-07-20T13:00:00Z", null, SPACE_ID)
+                     .size());
+    verify(agendaEventService, Mockito.times(2)).getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID));
+
+    IllegalAccessException refused = assertThrows(IllegalAccessException.class,
+                                                  () -> tool.getAvailability(List.of(USERNAME, "outsider"),
+                                                                             "2026-07-20T08:00:00Z",
+                                                                             "2026-07-20T20:00:00Z",
+                                                                             SPACE_ID));
+    assertTrue(refused.getMessage().contains("'outsider'"), refused.getMessage());
+    assertThrows(IllegalAccessException.class,
+                 () -> tool.suggestMeetingTime(List.of("outsider"), 30, "2026-07-20T09:00:00Z", "2026-07-20T13:00:00Z", null, SPACE_ID));
+    assertThrows(IllegalAccessException.class,
+                 () -> tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", SPACE_ID + 1));
+    assertThrows(IllegalAccessException.class,
+                 () -> tool.suggestMeetingTime(List.of(USERNAME), 30, "2026-07-20T09:00:00Z", "2026-07-20T13:00:00Z", null, null));
+    scopeSpaceId = null;
+    scopeUnreadable = true;
+    assertThrows(IllegalAccessException.class,
+                 () -> tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", null));
+    verify(agendaEventService, Mockito.times(2)).getEvents(any(), eq(ZoneOffset.UTC), anyLong());
+  }
+
+  /**
+   * Outside a space scope, a space named in an availability read must be one
+   * the caller reaches, and every user asked about one of its members; with
+   * no space, the read is as before.
+   * Mutants: the access check removed; the member check removed.
+   */
+  @Test
+  void availabilityNamingASpaceIsReadForItsMembersOnly() throws Exception {
+    org.exoplatform.social.core.space.model.Space space = Mockito.mock(org.exoplatform.social.core.space.model.Space.class);
+    when(spaceService.getSpaceById(SPACE_ID)).thenReturn(space);
+    when(spaceService.isMember(space, USERNAME)).thenReturn(true);
+    when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(Collections.emptyList());
+
+    assertThrows(IllegalAccessException.class,
+                 () -> tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", SPACE_ID));
+    when(userAcl.hasAccessPermission(any(), eq(String.valueOf(SPACE_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    assertEquals(1, tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", SPACE_ID).size());
+    assertThrows(IllegalAccessException.class,
+                 () -> tool.suggestMeetingTime(List.of("outsider"), 30, "2026-07-20T09:00:00Z", "2026-07-20T13:00:00Z", null, SPACE_ID));
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.getAvailability(List.of(USERNAME), "2026-07-20T08:00:00Z", "2026-07-20T20:00:00Z", 404L));
   }
 
   @Test
@@ -1437,7 +1504,7 @@ class AgendaEventMcpToolTest {
                                                                30,
                                                                "2026-07-20T09:00:00Z",
                                                                "2026-07-20T13:00:00Z",
-                                                               "mornings only please");
+                                                               "mornings only please", null);
 
     assertEquals(6, suggestions.size());
   }
@@ -1451,7 +1518,7 @@ class AgendaEventMcpToolTest {
                                                               30,
                                                               "2026-07-20T09:00:00Z",
                                                               "2026-07-20T13:00:00Z",
-                                                              null);
+                                                              null, null);
 
     assertEquals(8, suggestions.size());
   }
