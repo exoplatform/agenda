@@ -28,7 +28,7 @@
     <div class="agenda-left-panel-title text-subtitle px-4 pb-1">
       <span class="flex-grow-1">{{ $t('agenda.calendarSubscription.section') }}</span>
     </div>
-    <div class="agenda-left-panel-calendars">
+    <div class="agenda-left-panel-calendars specific-scrollbar">
       <v-list class="pa-0" dense>
         <v-list-item
           v-for="subscription in subscriptions"
