@@ -1170,10 +1170,9 @@
       .v-date-picker-header {
         padding: 0 4px;
 
-        /* month label at 13px, weight 500 */
+        /* month label: its type comes from the platform's
+           date-picker-subtitle class on the picker */
         .v-date-picker-header__value button {
-          font-size: 13px;
-          font-weight: 500;
           padding: 4px;
         }
 
@@ -1191,13 +1190,11 @@
 
         th {
           padding: 4px 0;
-          font-size: 11px;
         }
 
         &--date .v-btn {
           width: 26px;
           height: 26px;
-          font-size: 11px;
         }
       }
     }
@@ -1331,18 +1328,6 @@
 
   .theme--light.v-calendar-daily .v-calendar-daily__interval-text {
     color: @textSubtitleColor;
-  }
-
-  /* the left panel's month calendar: weekday initials, and the dates other
-     than the selected one and today, which keep their primary colour */
-  .agenda-left-panel-mini-calendar {
-    .v-date-picker-table th {
-      color: @textSubtitleColor;
-    }
-
-    .v-date-picker-table--date .v-btn:not(.v-btn--active):not(.v-date-picker-table__current) {
-      color: @textColor;
-    }
   }
 }
 
