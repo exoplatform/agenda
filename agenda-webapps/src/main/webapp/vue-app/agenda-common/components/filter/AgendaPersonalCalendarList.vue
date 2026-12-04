@@ -92,7 +92,7 @@
           signs below, on hover of the row and while one of its buttons has the focus, and keeps it
           reachable from the keyboard.
         -->
-        <div class="hover-swap-parent hover-swap-touch-open">
+        <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
           <div class="hover-swap-alt align-center">
             <v-list-item-action
               v-if="calendar.id"

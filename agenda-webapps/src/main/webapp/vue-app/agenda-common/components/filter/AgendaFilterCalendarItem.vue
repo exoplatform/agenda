@@ -21,7 +21,7 @@
       not acl.canEdit. No menu on a space calendar not saved yet (id 0): it has nothing
       a link could publish until it exists.
     -->
-    <div class="hover-swap-parent hover-swap-touch-open">
+    <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
       <div class="hover-swap-alt align-center">
         <v-list-item-action
           v-if="canManageLink"
