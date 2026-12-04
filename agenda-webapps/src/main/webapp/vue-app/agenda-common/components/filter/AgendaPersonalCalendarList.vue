@@ -109,9 +109,9 @@
                 v-on="on"
                 :title="$t('agenda.calendar.actions')"
                 icon
-                x-small
+                small
                 @click="refreshCalendarMenu()">
-                <v-icon size="14">fa-ellipsis-v</v-icon>
+                <v-icon size="16">fa-ellipsis-v</v-icon>
               </v-btn>
             </template>
             <v-list dense class="pa-0">
