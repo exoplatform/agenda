@@ -69,7 +69,7 @@
         -->
         <v-list-item-action
           v-if="problemOf(calendar)"
-          class="my-0">
+          class="my-0 ms-2">
           <v-tooltip bottom>
             <template #activator="{on, attrs}">
               <v-icon
