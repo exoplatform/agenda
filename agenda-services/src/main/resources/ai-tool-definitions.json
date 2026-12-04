@@ -590,6 +590,10 @@
           "end": {
             "type": "string",
             "description": "Window end. Write it as 2026-11-16T09:00:00+01:00: a date and time with the user's own UTC offset, the one the dates this tool returns carry. A value without an offset is read as UTC, or refused."
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Optional id of a space: every user named must then be one of its members, or the whole call is refused. In a run limited to a space it is that space, filled in when omitted."
           }
         },
         "required": [
@@ -603,7 +607,8 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
-      }
+      },
+      "space_scope": { "space_arg": "space_id", "when_absent": "use_scope", "allowed_args": ["usernames", "start", "end"] }
     },
     {
       "name": "suggest_meeting_time",
@@ -634,6 +639,10 @@
           "constraints": {
             "type": "string",
             "description": "Optional free-text constraint; 'mornings' (before 12:00) or 'afternoons' (from 12:00) are honored."
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Optional id of a space: every user named must then be one of its members, or the whole call is refused. In a run limited to a space it is that space, filled in when omitted."
           }
         },
         "required": [
@@ -648,7 +657,8 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
-      }
+      },
+      "space_scope": { "space_arg": "space_id", "when_absent": "use_scope", "allowed_args": ["attendees", "duration_minutes", "window_start", "window_end", "constraints"] }
     },
     {
       "name": "get_schedule_conflicts",

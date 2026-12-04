@@ -60,6 +60,8 @@ class AgendaToolDefinitionSpaceScopeTest {
 
   private static final Set<String> SPACE_TOOLS       = Set.of("get_agenda_events",
                                                               "search_agenda_events",
+                                                              "get_availability",
+                                                              "suggest_meeting_time",
                                                               "create_agenda_event",
                                                               "create_date_poll");
 
@@ -86,13 +88,12 @@ class AgendaToolDefinitionSpaceScopeTest {
                                                               "confirm_date_poll");
 
   /**
-   * Tools that read a person's own agenda, availability or conflicts, or
-   * answer, vote or remind on one's own invitation: refused under a space
-   * scope.
+   * Tools that read a person's own agenda or conflicts, or answer, vote or
+   * remind on one's own invitation: refused under a space scope. The
+   * availability reads are not: they read the space's members only
+   * ({@code AgendaEventMcpTool#checkSpaceMembers}).
    */
-  private static final Set<String> REFUSED           = Set.of("get_availability",
-                                                              "suggest_meeting_time",
-                                                              "get_schedule_conflicts",
+  private static final Set<String> REFUSED           = Set.of("get_schedule_conflicts",
                                                               "accept_agenda_event_invitation",
                                                               "decline_agenda_event_invitation",
                                                               "respond_to_agenda_event",
@@ -162,9 +163,10 @@ class AgendaToolDefinitionSpaceScopeTest {
   /**
    * The arguments a limited call may carry are schema properties, and none of
    * them reaches outside the space unchecked: the invited users and the
-   * invited space are accepted by the invitation tools only, which check them
-   * against the call's space ({@code AgendaEventMcpTool}); no other tool takes
-   * attendees, and none takes a space name or an availability ranking. The
+   * invited space are accepted by the invitation tools only, and the people
+   * whose availability is read by the availability reads only, which check
+   * them against the call's space ({@code AgendaEventMcpTool}); no other tool
+   * takes attendees, and none takes a space name or an availability ranking. The
    * conflict probe of a write is false-only, and a date poll is confirmed by
    * its date only.
    */
@@ -181,6 +183,9 @@ class AgendaToolDefinitionSpaceScopeTest {
                  allowed(shipped.get("update_agenda_event")));
     assertEquals(List.of("title", "proposed_slots", "description"), allowed(shipped.get("create_date_poll")));
     assertEquals(List.of("occurrence_id"), allowed(shipped.get("cancel_agenda_event")));
+    assertEquals(List.of("usernames", "start", "end"), allowed(shipped.get("get_availability")));
+    assertEquals(List.of("attendees", "duration_minutes", "window_start", "window_end", "constraints"),
+                 allowed(shipped.get("suggest_meeting_time")));
     assertEquals(List.of("url", "type"), allowed(shipped.get("set_event_conference")));
     assertEquals(List.of("attendee_usernames"), allowed(shipped.get("invite_users_to_agenda_event")));
     assertEquals(List.of("space_id"), allowed(shipped.get("invite_space_to_agenda_event")));
@@ -199,7 +204,8 @@ class AgendaToolDefinitionSpaceScopeTest {
                                       .toList();
         accepted.forEach(argument -> assertTrue(properties.has(argument), tool.getName() + " takes " + argument));
         assertEquals("invite_users_to_agenda_event".equals(tool.getName()), accepted.contains("attendee_usernames"), tool.getName());
-        assertFalse(accepted.contains("attendees"), tool.getName());
+        assertEquals("suggest_meeting_time".equals(tool.getName()), accepted.contains("attendees"), tool.getName());
+        assertEquals("get_availability".equals(tool.getName()), accepted.contains("usernames"), tool.getName());
         assertFalse(accepted.contains("space"), tool.getName());
         assertFalse(accepted.contains("rank_slots_by_availability"), tool.getName());
       }
@@ -232,6 +238,21 @@ class AgendaToolDefinitionSpaceScopeTest {
                  () -> service.enforce("get_agenda_events", shipped.get("get_agenda_events"), "{\"space_id\":13}", read));
     assertThrows(SpaceScopeRefusedException.class,
                  () -> service.enforce("get_agenda_events", shipped.get("get_agenda_events"), "{\"space_id\":0}", read));
+    String availability = service.enforce("get_availability",
+                                          shipped.get("get_availability"),
+                                          "{\"usernames\":[\"mary\"],\"start\":\"a\",\"end\":\"b\"}",
+                                          read);
+    assertTrue(availability.contains("\"space_id\":12"), availability);
+    String suggestion = service.enforce("suggest_meeting_time",
+                                        shipped.get("suggest_meeting_time"),
+                                        "{\"attendees\":[\"mary\"],\"duration_minutes\":30}",
+                                        read);
+    assertTrue(suggestion.contains("\"space_id\":12"), suggestion);
+    assertThrows(SpaceScopeRefusedException.class,
+                 () -> service.enforce("suggest_meeting_time",
+                                       shipped.get("suggest_meeting_time"),
+                                       "{\"attendees\":[\"mary\"],\"space_id\":13}",
+                                       read));
     String event = "{\"event_id\":100}";
     assertSame(event, service.enforce("get_agenda_event_by_id", shipped.get("get_agenda_event_by_id"), event, read));
     assertThrows(SpaceScopeRefusedException.class,
