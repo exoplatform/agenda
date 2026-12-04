@@ -33,35 +33,41 @@
       {{ $t('agenda.calendarSubscription.spaceDrawerTitle') }}
     </template>
     <template slot="content">
-      <div class="mx-4 mt-4">
+      <div class="d-flex flex-column fill-height border-box-sizing px-4 pt-4">
         <p class="text-body mb-4 agenda-space-subscriptions-explanation">
           {{ $t('agenda.calendarSubscription.spaceExplanation', {0: spaceName}) }}
         </p>
-        <v-btn
-          class="btn btn-primary mb-4 agenda-space-subscriptions-add"
-          @click="add">
-          <v-icon size="14" class="me-2">fas fa-plus</v-icon>
-          {{ $t('agenda.calendarSubscription.add') }}
-        </v-btn>
-        <p
-          v-if="loaded && !subscriptions.length"
-          class="text-light-color agenda-space-subscriptions-empty">
-          {{ $t('agenda.calendarSubscription.spaceEmpty') }}
-        </p>
-        <p
-          v-if="loadError"
-          class="error--text agenda-space-subscriptions-load-error"
-          role="alert">
-          {{ $t(loadError) }}
-        </p>
-        <v-list class="pa-0" dense>
-          <agenda-space-subscription-item
-            v-for="subscription in subscriptions"
-            :key="subscription.id"
-            :subscription="subscription"
-            @refreshed="replace"
-            @remove="confirmRemove(subscription)" />
-        </v-list>
+        <div
+          v-if="loaded"
+          :class="empty && 'align-center justify-center'"
+          class="d-flex flex-column flex-grow-1">
+          <p
+            v-if="empty"
+            class="text-subtitle mb-4 agenda-space-subscriptions-empty">
+            {{ $t('agenda.calendarSubscription.spaceEmpty') }}
+          </p>
+          <v-btn
+            :class="!empty && 'align-self-start mb-4'"
+            class="btn btn-primary agenda-space-subscriptions-add"
+            @click="add">
+            <v-icon size="14" class="me-2">fas fa-plus</v-icon>
+            {{ $t('agenda.calendarSubscription.add') }}
+          </v-btn>
+          <p
+            v-if="loadError"
+            class="error--text agenda-space-subscriptions-load-error"
+            role="alert">
+            {{ $t(loadError) }}
+          </p>
+          <v-list class="pa-0" dense>
+            <agenda-space-subscription-item
+              v-for="subscription in subscriptions"
+              :key="subscription.id"
+              :subscription="subscription"
+              @refreshed="replace"
+              @remove="confirmRemove(subscription)" />
+          </v-list>
+        </div>
       </div>
       <exo-confirm-dialog
         ref="removeConfirmDialog"
@@ -88,6 +94,13 @@ export default {
     toRemove: null,
   }),
   computed: {
+    /**
+     * @returns {Boolean} true once listed with nothing subscribed and no refusal:
+     *          the empty state is then centred in the drawer's remaining height
+     */
+    empty() {
+      return this.loaded && !this.subscriptions.length && !this.loadError;
+    },
     /**
      * @returns {String} the confirmation sentence of a removal
      */
