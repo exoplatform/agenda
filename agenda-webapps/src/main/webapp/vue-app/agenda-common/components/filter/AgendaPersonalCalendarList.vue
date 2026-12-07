@@ -206,22 +206,22 @@
               counted from eXo's own share records — a share made on a CalDAV
               server without eXo knowing is listed in the drawer but marks nothing
               here. No count on the sign: the drawer is one click away and names
-              the colleagues. Same wrapper idiom as the published sign, for the
-              same accessibility reason.
+              the colleagues. Unlike the published sign, it opens something, the
+              share drawer, so it is a button of the row's size: halo on hover,
+              outline on keyboard focus, Enter and Space, as the menu beside it.
             -->
             <v-list-item-action
               v-if="isShared(calendar)"
               class="ma-0 flex-grow-0 justify-center agenda-calendar-shared-icon">
-              <span
+              <v-btn
                 :title="$t('agenda.calendarShare.sharedTooltip')"
                 :aria-label="$t('agenda.calendarShare.sharedTooltip')"
-                class="d-flex agenda-calendar-shared"
-                role="button"
-                tabindex="0"
-                @click="openCalendarShare(calendar)"
-                @keydown.enter="openCalendarShare(calendar)">
-                <v-icon size="14">fas fa-share-alt</v-icon>
-              </span>
+                class="agenda-calendar-shared"
+                icon
+                small
+                @click="openCalendarShare(calendar)">
+                <v-icon size="16">fas fa-share-alt</v-icon>
+              </v-btn>
             </v-list-item-action>
             <v-list-item-action
               v-if="linkStateOf(calendar) !== 'none'"
