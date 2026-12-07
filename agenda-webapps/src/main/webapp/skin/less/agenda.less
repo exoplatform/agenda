@@ -194,14 +194,13 @@
   /* A calendar's name is its checkbox's label, and the same lists are mounted
      in the left panel and in the Filter calendars drawer, which the platform
      moves outside the agenda application: written at this level, the rule
-     reaches both. A long name — a connected account publishes its address
-     inside the name — stays on one line and ends with an ellipsis rather than
-     wrapping, widening the row or spilling over its icons, the row content
-     letting the checkbox halo overflow. The selector outranks Vuetify's
-     inline-flex label of a selection control */
+     reaches both. The row's markup keeps a long name — a connected account
+     publishes its address inside the name — on one line and fades its end;
+     the input slot and the label have to be allowed to shrink below that
+     line's width, so the name is cut rather than widening the row or spilling
+     over its icons, the row content letting the checkbox halo overflow. The
+     selector outranks Vuetify's inline-flex label of a selection control */
   .agenda-calendar-settings-color {
-    min-width: 0;
-
     .v-input__slot {
       min-width: 0;
     }
@@ -210,9 +209,6 @@
       display: block;
       min-width: 0;
       max-width: 100%;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
   }
   .agenda-application {
@@ -1228,27 +1224,6 @@
         padding: 0 !important;
       }
 
-      /* The per-calendar menu is revealed on hover, so the panel reads as a
-         list of calendars rather than a column of controls. Kept reachable
-         from the keyboard through focus-within, and left permanently visible
-         where there is no pointer to hover with — on a touch screen a hidden
-         action is simply an absent one. */
-      .agenda-calendar-actions {
-        opacity: 0;
-        transition: opacity .15s ease-in-out;
-      }
-
-      .v-list-item:hover .agenda-calendar-actions,
-      .agenda-calendar-actions:focus-within {
-        opacity: 1;
-      }
-
-      @media (hover: none) {
-        .agenda-calendar-actions {
-          opacity: 1;
-        }
-      }
-
       /* The owner's avatar on a shared calendar sits in the same 24px column
          as the read-only lock and the section headers' icons. The shared
          avatar component wraps its picture in mx-1 — 4px on each side, set
@@ -1269,10 +1244,7 @@
           margin-bottom: 0;
         }
 
-        /* The panel's own type scale. The ellipsis that keeps a long calendar
-           name from wrapping or widening the row is on the row itself
-           (.agenda-calendar-settings-color, near the top of this file), so
-           the filter drawer's copies of these lists get it too. */
+        /* The panel's own type scale. */
         .v-label {
           font-size: 14px;
         }
