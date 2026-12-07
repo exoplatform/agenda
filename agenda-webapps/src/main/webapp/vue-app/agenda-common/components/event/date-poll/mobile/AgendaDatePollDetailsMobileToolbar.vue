@@ -14,7 +14,7 @@
       <strong class="text-truncate">
         {{ event.summary }}
       </strong>
-      <div class="text-truncate caption">
+      <div class="text-truncate text-subtitle">
         {{ $t('agenda.label.createdBy', {0: creatorFullName}) }}
       </div>
     </div>

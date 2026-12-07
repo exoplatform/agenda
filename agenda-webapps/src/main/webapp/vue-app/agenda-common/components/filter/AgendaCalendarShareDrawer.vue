@@ -63,7 +63,7 @@
             dense />
           <p
             v-if="error"
-            class="error--text caption agenda-calendar-share-error">
+            class="text-subtitle-font-size error--text agenda-calendar-share-error">
             {{ error }}
           </p>
           <div
@@ -107,7 +107,7 @@
                       {{ share.displayName || share.username }}
                       <span
                         v-if="share.disabled"
-                        class="text-light-color caption ms-1 agenda-calendar-sharee-disabled">
+                        class="text-subtitle ms-1 agenda-calendar-sharee-disabled">
                         {{ $t('agenda.calendarShare.disabledSharee') }}
                       </span>
                     </v-list-item-title>
@@ -130,7 +130,7 @@
                             :disabled="busy"
                             :aria-label="$t('agenda.calendarShare.accessOf', {0: share.displayName || share.username})"
                             type="button"
-                            class="agenda-calendar-share-access text-light-color caption"
+                            class="agenda-calendar-share-access text-subtitle"
                             v-on="on">
                             {{ accessLabel(share) }}
                             <v-icon size="10" class="ms-1">fas fa-caret-down</v-icon>
@@ -191,7 +191,7 @@
                       {{ externalName(external) }}
                       <span
                         v-if="external.email && external.email !== externalName(external)"
-                        class="text-light-color caption ms-1 agenda-calendar-external-email">
+                        class="text-subtitle ms-1 agenda-calendar-external-email">
                         {{ external.email }}
                       </span>
                     </v-list-item-title>
@@ -199,7 +199,7 @@
                       <span class="me-2 agenda-calendar-share-access">
                         {{ external.readOnly === false ? $t('agenda.calendarShare.access.edit') : $t('agenda.calendarShare.access.view') }}
                       </span>
-                      <span class="text-light-color caption">
+                      <span class="text-subtitle">
                         {{ $t('agenda.calendarShare.onServer', {0: channelLabel(external.channelId)}) }}
                       </span>
                     </v-list-item-subtitle>
