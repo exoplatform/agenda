@@ -68,7 +68,7 @@
           <v-list-item
             v-for="calendar in group.calendars"
             :key="calendar.id"
-            class="agenda-calendar-settings px-0">
+            class="agenda-calendar-settings hover-swap-trigger px-0">
             <!--
               The hover is the name, which the row may have cut short, and on
               a shared calendar who shared it: the header says it is someone
@@ -79,11 +79,14 @@
               <v-checkbox
                 :input-value="isDisplayed(calendar)"
                 :color="calendar.color"
-                :label="calendar.name"
-                class="agenda-calendar-settings-color ms-4"
+                class="agenda-calendar-settings-color min-width-0 ms-4"
                 dense
                 hide-details
-                @change="toggle(calendar)" />
+                @change="toggle(calendar)">
+                <template #label>
+                  <span class="d-block text-no-wrap overflow-hidden pe-2 text-fade-end">{{ calendar.name }}</span>
+                </template>
+              </v-checkbox>
             </v-list-item-content>
             <!--
               Hiding a calendar someone shared with the user, for good: the
@@ -107,41 +110,44 @@
               aligned on the 24px column the section headers' icons share
               (see the marker's own comment), and a menu after them would
               push them out of that column on every shared row, hovered or
-              not — the hover reveals the menu by opacity and does not take
-              its width back. So the marker keeps the column and the menu
-              appears at its left. Keyboard users reach it by tabbing:
-              focus-within is what reveals it, and the button carries its
-              own label.
+              not — the menu is hidden at rest and opens on hover, so the marker
+              stays where it is and the menu appears at its left. Keyboard users reach it by tabbing:
+              the focus on the menu button is what reveals it, and the button carries
+              its own label.
             -->
-            <v-list-item-action
-              v-if="canHide(calendar)"
-              class="my-0 ms-2 flex-grow-0 agenda-calendar-actions">
-              <!-- One menu whichever the source: Hide goes through agenda's own
-                   record for an eXo share, through the connector for a server's -->
-              <v-menu
-                :value="isRowMenuOpen(`${group.name}:${calendar.id}`)"
-                content-class="agendaCalendarRowMenu"
-                offset-y
-                left
-                @input="toggleRowMenu(`${group.name}:${calendar.id}`, $event)">
-                <template #activator="{ on, attrs }">
-                  <v-btn
-                    v-bind="attrs"
-                    v-on="on"
-                    :title="$t('agenda.calendar.actions')"
-                    :aria-label="actionsLabel(calendar)"
-                    icon
-                    small>
-                    <v-icon size="16">fa-ellipsis-v</v-icon>
-                  </v-btn>
-                </template>
-                <v-list dense class="pa-0">
-                  <v-list-item class="agenda-shared-calendar-hide" @click="hideCalendar(calendar)">
-                    <v-list-item-title>{{ $t('agenda.leftPanel.hideSharedCalendar') }}</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
-            </v-list-item-action>
+            <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
+              <div class="hover-swap-alt align-center">
+                <v-list-item-action
+                  v-if="canHide(calendar)"
+                  class="ma-0 flex-grow-0 agenda-calendar-actions">
+                  <!-- One menu whichever the source: Hide goes through agenda's own
+                       record for an eXo share, through the connector for a server's -->
+                  <v-menu
+                    :value="isRowMenuOpen(`${group.name}:${calendar.id}`)"
+                    content-class="agendaCalendarRowMenu"
+                    offset-y
+                    left
+                    @input="toggleRowMenu(`${group.name}:${calendar.id}`, $event)">
+                    <template #activator="{ on, attrs }">
+                      <v-btn
+                        v-bind="attrs"
+                        v-on="on"
+                        :title="$t('agenda.calendar.actions')"
+                        :aria-label="actionsLabel(calendar)"
+                        icon
+                        small>
+                        <v-icon size="16">fa-ellipsis-v</v-icon>
+                      </v-btn>
+                    </template>
+                    <v-list dense class="pa-0">
+                      <v-list-item class="agenda-shared-calendar-hide" @click="hideCalendar(calendar)">
+                        <v-list-item-title>{{ $t('agenda.leftPanel.hideSharedCalendar') }}</v-list-item-title>
+                      </v-list-item>
+                    </v-list>
+                  </v-menu>
+                </v-list-item-action>
+              </div>
+            </div>
             <!--
               A calendar the account may only read — one its owner shared with
               the user, typically — says so, because it sits next to calendars
@@ -189,7 +195,7 @@
             -->
             <v-list-item-action
               v-if="isResource(calendar) || hasKnownOwner(calendar) || calendar.readOnly === true"
-              class="my-0 ms-2 flex-grow-0 justify-center">
+              class="ma-0 flex-grow-0 justify-center">
               <span
                 v-if="isResource(calendar)"
                 :title="resourceLabel(calendar)"
