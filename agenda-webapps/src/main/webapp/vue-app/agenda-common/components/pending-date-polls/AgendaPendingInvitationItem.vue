@@ -15,7 +15,7 @@
       <v-list-item-title
         :style="textStyle"
         :title="invitedEvent.summary"
-        class="white--text text-truncate subtitle-1">
+        class="white--text text-truncate text-body-font-size">
         {{ invitedEvent.summary }}
       </v-list-item-title>
       <v-list-item-subtitle class="text-truncate d-flex mt-1">
