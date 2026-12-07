@@ -34,7 +34,7 @@
     </template>
     <template slot="content">
       <div class="mx-4 mt-4">
-        <p class="text-light-color agenda-space-subscriptions-explanation">
+        <p class="text-body mb-4 agenda-space-subscriptions-explanation">
           {{ $t('agenda.calendarSubscription.spaceExplanation', {0: spaceName}) }}
         </p>
         <v-btn
