@@ -50,20 +50,23 @@
               <v-list-item
                 :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
                 @click="openCalendarLink(calendar)">
+                <v-list-item-icon class="me-3 justify-center">
+                  <v-icon size="16" class="icon-default-color">fas fa-paper-plane</v-icon>
+                </v-list-item-icon>
                 <v-list-item-title class="d-flex align-center">
+                  {{ publishMenuLabel(calendar) }}
                   <v-icon
                     v-if="linkStateOf(calendar) === 'published'"
                     size="14"
-                    class="me-2 success--text">
+                    class="ms-2 success--text">
                     fas fa-check
                   </v-icon>
                   <v-icon
                     v-else-if="linkStateOf(calendar) === 'stopped'"
                     size="14"
-                    class="me-2 warning--text">
+                    class="ms-2 warning--text">
                     fas fa-exclamation-triangle
                   </v-icon>
-                  {{ publishMenuLabel(calendar) }}
                 </v-list-item-title>
               </v-list-item>
               <!--
@@ -75,10 +78,10 @@
                 v-if="isSpaceCalendar"
                 class="agenda-space-subscriptions-action"
                 @click="openSpaceSubscriptions">
-                <v-list-item-title class="d-flex align-center">
-                  <v-icon size="14" class="me-2">fas fa-rss</v-icon>
-                  {{ $t('agenda.calendarSubscription.spaceMenu') }}
-                </v-list-item-title>
+                <v-list-item-icon class="me-3 justify-center">
+                  <v-icon size="16" class="icon-default-color">fas fa-rss</v-icon>
+                </v-list-item-icon>
+                <v-list-item-title>{{ $t('agenda.calendarSubscription.spaceMenu') }}</v-list-item-title>
               </v-list-item>
             </v-list>
           </v-menu>
