@@ -16,8 +16,7 @@
           class="ma-2 text-sub-title"
           outlined
           small>
-          <span class="text-capitalize">{{ agendaSelectedView }}</span>
-          <span class="ps-1">{{ $t('agenda.view') }}</span>
+          {{ $t('agenda.view', {0: agendaSelectedView}) }}
         </v-chip>
         <v-chip
           class="ma-2 text-sub-title"
