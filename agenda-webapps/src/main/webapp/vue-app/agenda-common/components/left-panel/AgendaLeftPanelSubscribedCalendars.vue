@@ -33,16 +33,19 @@
         <v-list-item
           v-for="subscription in subscriptions"
           :key="subscription.id"
-          class="agenda-calendar-settings px-0 agenda-subscribed-calendar">
+          class="agenda-calendar-settings hover-swap-trigger px-0 agenda-subscribed-calendar">
           <v-list-item-content :title="subscription.name" class="flex-grow-1 pa-0 overflow-visible min-width-0">
             <v-checkbox
               :input-value="isDisplayed(subscription)"
               :color="subscription.color"
-              :label="subscription.name"
-              class="agenda-calendar-settings-color ms-4"
+              class="agenda-calendar-settings-color min-width-0 ms-4"
               dense
               hide-details
-              @change="toggle(subscription)" />
+              @change="toggle(subscription)">
+              <template #label>
+                <span class="d-block text-no-wrap overflow-hidden pe-2 text-fade-end">{{ subscription.name }}</span>
+              </template>
+            </v-checkbox>
           </v-list-item-content>
           <!--
             A subscription whose last refresh failed looks exactly like one that
@@ -59,52 +62,57 @@
               <v-icon size="14" class="warning--text">fas fa-exclamation-triangle</v-icon>
             </span>
           </v-list-item-action>
-          <v-list-item-action class="my-0 ms-2 agenda-calendar-actions">
-            <v-menu
-              :value="isRowMenuOpen(subscription.id)"
-              content-class="agendaCalendarRowMenu"
-              offset-y
-              left
-              @input="toggleRowMenu(subscription.id, $event)">
-              <template #activator="{ on, attrs }">
-                <v-btn
-                  v-bind="attrs"
-                  :title="$t('agenda.calendar.actions')"
-                  icon
-                  small
-                  v-on="on">
-                  <v-icon size="16">fa-ellipsis-v</v-icon>
-                </v-btn>
-              </template>
-              <v-list dense class="pa-0">
-                <v-list-item class="agenda-calendar-subscription-edit" @click="edit(subscription)">
-                  <v-list-item-title>{{ $t('agenda.calendarSubscription.edit') }}</v-list-item-title>
-                </v-list-item>
-                <v-list-item
-                  :disabled="refreshingIds.includes(subscription.id)"
-                  class="agenda-calendar-subscription-refresh"
-                  @click="refresh(subscription)">
-                  <v-list-item-title>{{ $t('agenda.calendarSubscription.refresh') }}</v-list-item-title>
-                </v-list-item>
-                <v-list-item class="agenda-calendar-subscription-unsubscribe" @click="confirmUnsubscribe(subscription)">
-                  <v-list-item-title class="error--text">{{ $t('agenda.calendarSubscription.unsubscribe') }}</v-list-item-title>
-                </v-list-item>
-              </v-list>
-            </v-menu>
-          </v-list-item-action>
-          <!--
-            A subscribed calendar is read-only and filled from outside: the sign
-            says so, at the end of the row, as the published sign does.
-          -->
-          <v-list-item-action class="my-0 ms-2 flex-grow-0 justify-center">
-            <span
-              :title="$t('agenda.calendarSubscription.subscriptionTooltip')"
-              :aria-label="$t('agenda.calendarSubscription.subscriptionTooltip')"
-              class="d-flex agenda-calendar-subscription-sign"
-              role="img">
-              <v-icon size="14">fas fa-rss</v-icon>
-            </span>
-          </v-list-item-action>
+          <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
+            <div class="hover-swap-alt align-center">
+              <v-list-item-action class="ma-0 agenda-calendar-actions">
+                <v-menu
+                  :value="isRowMenuOpen(subscription.id)"
+                  content-class="agendaCalendarRowMenu"
+                  offset-y
+                  left
+                  @input="toggleRowMenu(subscription.id, $event)">
+                  <template #activator="{ on, attrs }">
+                    <v-btn
+                      v-bind="attrs"
+                      :title="$t('agenda.calendar.actions')"
+                      icon
+                      small
+                      v-on="on">
+                      <v-icon size="16">fa-ellipsis-v</v-icon>
+                    </v-btn>
+                  </template>
+                  <v-list dense class="pa-0">
+                    <v-list-item class="agenda-calendar-subscription-edit" @click="edit(subscription)">
+                      <v-list-item-title>{{ $t('agenda.calendarSubscription.edit') }}</v-list-item-title>
+                    </v-list-item>
+                    <v-list-item
+                      :disabled="refreshingIds.includes(subscription.id)"
+                      class="agenda-calendar-subscription-refresh"
+                      @click="refresh(subscription)">
+                      <v-list-item-title>{{ $t('agenda.calendarSubscription.refresh') }}</v-list-item-title>
+                    </v-list-item>
+                    <v-list-item class="agenda-calendar-subscription-unsubscribe" @click="confirmUnsubscribe(subscription)">
+                      <v-list-item-title class="error--text">{{ $t('agenda.calendarSubscription.unsubscribe') }}</v-list-item-title>
+                    </v-list-item>
+                  </v-list>
+                </v-menu>
+              </v-list-item-action>
+              <!--
+                A subscribed calendar is read-only and filled from outside: the sign
+                says so, at the end of the row, as the published sign does, hidden
+                with the menu until the row is hovered or its menu focused.
+              -->
+              <v-list-item-action class="ma-0 flex-grow-0 justify-center">
+                <span
+                  :title="$t('agenda.calendarSubscription.subscriptionTooltip')"
+                  :aria-label="$t('agenda.calendarSubscription.subscriptionTooltip')"
+                  class="d-flex agenda-calendar-subscription-sign"
+                  role="img">
+                  <v-icon size="14">fas fa-rss</v-icon>
+                </span>
+              </v-list-item-action>
+            </div>
+          </div>
         </v-list-item>
       </v-list>
     </div>

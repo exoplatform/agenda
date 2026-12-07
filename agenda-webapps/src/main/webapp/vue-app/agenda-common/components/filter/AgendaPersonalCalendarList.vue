@@ -30,7 +30,7 @@
       <v-list-item
         v-for="calendar in calendars"
         :key="calendar.id"
-        class="agenda-calendar-settings px-0">
+        class="agenda-calendar-settings hover-swap-trigger px-0">
         <!--
           The row's visible text is the name truncated to the width of
           whichever list is mounted, so the hover is where a name cut mid-way
@@ -46,11 +46,14 @@
           <v-checkbox
             :input-value="isDisplayed(calendar)"
             :color="calendar.color"
-            :label="calendarLabel(calendar)"
-            class="agenda-calendar-settings-color ms-4"
+            class="agenda-calendar-settings-color min-width-0 ms-4"
             dense
             hide-details
-            @change="toggle(calendar)" />
+            @change="toggle(calendar)">
+            <template #label>
+              <span class="d-block text-no-wrap overflow-hidden pe-2 text-fade-end">{{ calendarLabel(calendar) }}</span>
+            </template>
+          </v-checkbox>
         </v-list-item-content>
         <!--
           A calendar that stopped synchronising sits in this list looking
@@ -85,152 +88,158 @@
         <!--
           Revealed on hover on a pointer device, always there on touch: three
           dots on every row turned a list of calendars into a column of
-          controls. The class does the work in the panel's stylesheet, and
-          focus-within keeps it reachable from the keyboard.
+          controls. The hover-swap-alt group opens it, with the share and link
+          signs below, on hover of the row and while one of its buttons has the focus, and keeps it
+          reachable from the keyboard.
         -->
-        <v-list-item-action
-          v-if="calendar.id"
-          class="my-0 ms-2 agenda-calendar-actions">
-          <!--
-            Asked again whenever the menu opens: a calendar just created is
-            given its remote counterpart by an asynchronous listener after
-            agenda has answered, so the refresh its creation emits can come too
-            early for a connector to offer anything on it (EXO-90253).
-          -->
-          <v-menu
-            :value="isRowMenuOpen(calendar.id)"
-            content-class="agendaCalendarRowMenu"
-            offset-y
-            left
-            @input="toggleRowMenu(calendar.id, $event)">
-            <template #activator="{ on, attrs }">
-              <v-btn
-                v-bind="attrs"
-                v-on="on"
-                :title="$t('agenda.calendar.actions')"
-                icon
-                small
-                @click="refreshCalendarMenu()">
-                <v-icon size="16">fa-ellipsis-v</v-icon>
-              </v-btn>
-            </template>
-            <v-list dense class="pa-0">
-              <v-list-item @click="editCalendar(calendar)">
-                <v-list-item-title>{{ $t('agenda.calendar.edit') }}</v-list-item-title>
-              </v-list-item>
+        <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
+          <div class="hover-swap-alt align-center">
+            <v-list-item-action
+              v-if="calendar.id"
+              class="ma-0 agenda-calendar-actions">
               <!--
-                Whatever a connector adds for this calendar — the CalDAV
-                add-on's "Share" (EXO-90253). Agenda names none of them: the
-                connector answers its label already translated, and runs its
-                own action. A connector declaring nothing adds no row.
+                Asked again whenever the menu opens: a calendar just created is
+                given its remote counterpart by an asynchronous listener after
+                agenda has answered, so the refresh its creation emits can come too
+                early for a connector to offer anything on it (EXO-90253).
               -->
-              <v-list-item
-                v-for="action in actionsOf(calendar)"
-                :key="action.id"
-                @click="runConnectorAction(action, calendar)">
-                <v-list-item-title>{{ action.label }}</v-list-item-title>
-              </v-list-item>
-              <!--
-                Sharing with colleagues (EXO-90357): agenda's own entry, for the
-                owner of a personal calendar whether or not they connected a
-                CalDAV account — the server's word, on the calendar's
-                permissions. Before Publish, where BlueMind puts Share; a
-                connector that still adds a Share of its own sits above it
-                until it retires it.
-              -->
-              <v-list-item
-                v-if="canShare(calendar)"
-                class="agenda-calendar-share-action"
-                @click="openCalendarShare(calendar)">
-                <v-list-item-title class="d-flex align-center">
-                  <v-icon
-                    v-if="isShared(calendar)"
-                    size="14"
-                    class="me-2 success--text">
-                    fas fa-check
-                  </v-icon>
-                  {{ isShared(calendar) ? $t('agenda.calendarShare.menuShared') : $t('agenda.calendarShare.menu') }}
-                </v-list-item-title>
-              </v-list-item>
-              <!--
-                Publishing (EXO-90252): one entry naming the calendar's state and opening
-                the drawer, which is where a calendar is unpublished.
-                Right before Delete: Edit, then what connectors add (Share…,
-                EXO-90253), then Publish — BlueMind's own order.
-              -->
-              <v-list-item
-                :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
-                @click="openCalendarLink(calendar)">
-                <v-list-item-title class="d-flex align-center">
-                  <v-icon
-                    v-if="linkStateOf(calendar) === 'published'"
-                    size="14"
-                    class="me-2 success--text">
-                    fas fa-check
-                  </v-icon>
-                  <v-icon
-                    v-else-if="linkStateOf(calendar) === 'stopped'"
-                    size="14"
-                    class="me-2 warning--text">
-                    fas fa-exclamation-triangle
-                  </v-icon>
-                  {{ publishMenuLabel(calendar) }}
-                </v-list-item-title>
-              </v-list-item>
-              <v-list-item
-                v-if="!calendar.system"
-                @click="confirmDelete(calendar)">
-                <v-list-item-title class="error--text">{{ $t('agenda.calendar.delete') }}</v-list-item-title>
-              </v-list-item>
-            </v-list>
-          </v-menu>
-        </v-list-item-action>
-        <!--
-          A published calendar (EXO-90252) carries a small sign, so a calendar anyone
-          with its link can read does not look like the others; the colour and the
-          glyph tell a working link from one that stopped. At the end of the row,
-          to the right of the menu, which keeps its place while hidden. Same alignment
-          as the read-only lock of the Remote rows (EXO-90236), and the same
-          wrapper carrying the role and the label, since Vuetify hides a v-icon with
-          no click listener from assistive technology.
-        -->
-        <!--
-          A calendar shared with colleagues (EXO-90357) carries a small sign,
-          counted from eXo's own share records — a share made on a CalDAV
-          server without eXo knowing is listed in the drawer but marks nothing
-          here. No count on the sign: the drawer is one click away and names
-          the colleagues. Same wrapper idiom as the published sign, for the
-          same accessibility reason.
-        -->
-        <v-list-item-action
-          v-if="isShared(calendar)"
-          class="my-0 ms-2 flex-grow-0 justify-center agenda-calendar-shared-icon">
-          <span
-            :title="$t('agenda.calendarShare.sharedTooltip')"
-            :aria-label="$t('agenda.calendarShare.sharedTooltip')"
-            class="d-flex agenda-calendar-shared"
-            role="button"
-            tabindex="0"
-            @click="openCalendarShare(calendar)"
-            @keydown.enter="openCalendarShare(calendar)">
-            <v-icon size="14">fas fa-share-alt</v-icon>
-          </span>
-        </v-list-item-action>
-        <v-list-item-action
-          v-if="linkStateOf(calendar) !== 'none'"
-          class="my-0 ms-2 flex-grow-0 justify-center agenda-calendar-published-icon">
-          <span
-            :title="publishedTooltip(calendar)"
-            :aria-label="publishedTooltip(calendar)"
-            :class="`d-flex agenda-calendar-published-${linkStateOf(calendar)}`"
-            role="img">
-            <v-icon
-              :class="linkStateOf(calendar) !== 'published' && 'warning--text'"
-              size="14">
-              {{ linkStateOf(calendar) === 'published' ? 'fas fa-link' : 'fas fa-unlink' }}
-            </v-icon>
-          </span>
-        </v-list-item-action>
+              <v-menu
+                :value="isRowMenuOpen(calendar.id)"
+                content-class="agendaCalendarRowMenu"
+                offset-y
+                left
+                @input="toggleRowMenu(calendar.id, $event)">
+                <template #activator="{ on, attrs }">
+                  <v-btn
+                    v-bind="attrs"
+                    v-on="on"
+                    :title="$t('agenda.calendar.actions')"
+                    icon
+                    small
+                    @click="refreshCalendarMenu()">
+                    <v-icon size="16">fa-ellipsis-v</v-icon>
+                  </v-btn>
+                </template>
+                <v-list dense class="pa-0">
+                  <v-list-item @click="editCalendar(calendar)">
+                    <v-list-item-title>{{ $t('agenda.calendar.edit') }}</v-list-item-title>
+                  </v-list-item>
+                  <!--
+                    Whatever a connector adds for this calendar — the CalDAV
+                    add-on's "Share" (EXO-90253). Agenda names none of them: the
+                    connector answers its label already translated, and runs its
+                    own action. A connector declaring nothing adds no row.
+                  -->
+                  <v-list-item
+                    v-for="action in actionsOf(calendar)"
+                    :key="action.id"
+                    @click="runConnectorAction(action, calendar)">
+                    <v-list-item-title>{{ action.label }}</v-list-item-title>
+                  </v-list-item>
+                  <!--
+                    Sharing with colleagues (EXO-90357): agenda's own entry, for the
+                    owner of a personal calendar whether or not they connected a
+                    CalDAV account — the server's word, on the calendar's
+                    permissions. Before Publish, where BlueMind puts Share; a
+                    connector that still adds a Share of its own sits above it
+                    until it retires it.
+                  -->
+                  <v-list-item
+                    v-if="canShare(calendar)"
+                    class="agenda-calendar-share-action"
+                    @click="openCalendarShare(calendar)">
+                    <v-list-item-title class="d-flex align-center">
+                      <v-icon
+                        v-if="isShared(calendar)"
+                        size="14"
+                        class="me-2 success--text">
+                        fas fa-check
+                      </v-icon>
+                      {{ isShared(calendar) ? $t('agenda.calendarShare.menuShared') : $t('agenda.calendarShare.menu') }}
+                    </v-list-item-title>
+                  </v-list-item>
+                  <!--
+                    Publishing (EXO-90252): one entry naming the calendar's state and opening
+                    the drawer, which is where a calendar is unpublished.
+                    Right before Delete: Edit, then what connectors add (Share…,
+                    EXO-90253), then Publish — BlueMind's own order.
+                  -->
+                  <v-list-item
+                    :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
+                    @click="openCalendarLink(calendar)">
+                    <v-list-item-title class="d-flex align-center">
+                      <v-icon
+                        v-if="linkStateOf(calendar) === 'published'"
+                        size="14"
+                        class="me-2 success--text">
+                        fas fa-check
+                      </v-icon>
+                      <v-icon
+                        v-else-if="linkStateOf(calendar) === 'stopped'"
+                        size="14"
+                        class="me-2 warning--text">
+                        fas fa-exclamation-triangle
+                      </v-icon>
+                      {{ publishMenuLabel(calendar) }}
+                    </v-list-item-title>
+                  </v-list-item>
+                  <v-list-item
+                    v-if="!calendar.system"
+                    @click="confirmDelete(calendar)">
+                    <v-list-item-title class="error--text">{{ $t('agenda.calendar.delete') }}</v-list-item-title>
+                  </v-list-item>
+                </v-list>
+              </v-menu>
+            </v-list-item-action>
+            <!--
+              A published calendar (EXO-90252) carries a small sign, so a calendar anyone
+              with its link can read does not look like the others; the colour and the
+              glyph tell a working link from one that stopped. At the end of the row,
+              to the right of the menu, and hidden with it until the row is hovered or
+              its menu focused. Same alignment
+              as the read-only lock of the Remote rows (EXO-90236), and the same
+              wrapper carrying the role and the label, since Vuetify hides a v-icon with
+              no click listener from assistive technology.
+            -->
+            <!--
+              A calendar shared with colleagues (EXO-90357) carries a small sign,
+              counted from eXo's own share records — a share made on a CalDAV
+              server without eXo knowing is listed in the drawer but marks nothing
+              here. No count on the sign: the drawer is one click away and names
+              the colleagues. Same wrapper idiom as the published sign, for the
+              same accessibility reason.
+            -->
+            <v-list-item-action
+              v-if="isShared(calendar)"
+              class="ma-0 flex-grow-0 justify-center agenda-calendar-shared-icon">
+              <span
+                :title="$t('agenda.calendarShare.sharedTooltip')"
+                :aria-label="$t('agenda.calendarShare.sharedTooltip')"
+                class="d-flex agenda-calendar-shared"
+                role="button"
+                tabindex="0"
+                @click="openCalendarShare(calendar)"
+                @keydown.enter="openCalendarShare(calendar)">
+                <v-icon size="14">fas fa-share-alt</v-icon>
+              </span>
+            </v-list-item-action>
+            <v-list-item-action
+              v-if="linkStateOf(calendar) !== 'none'"
+              class="ma-0 flex-grow-0 justify-center agenda-calendar-published-icon">
+              <span
+                :title="publishedTooltip(calendar)"
+                :aria-label="publishedTooltip(calendar)"
+                :class="`d-flex agenda-calendar-published-${linkStateOf(calendar)}`"
+                role="img">
+                <v-icon
+                  :class="linkStateOf(calendar) !== 'published' && 'warning--text'"
+                  size="14">
+                  {{ linkStateOf(calendar) === 'published' ? 'fas fa-link' : 'fas fa-unlink' }}
+                </v-icon>
+              </span>
+            </v-list-item-action>
+          </div>
+        </div>
       </v-list-item>
     </v-list>
     <exo-confirm-dialog
