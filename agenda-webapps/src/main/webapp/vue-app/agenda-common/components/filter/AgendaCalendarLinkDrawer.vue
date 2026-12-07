@@ -36,8 +36,8 @@
       <template slot="content">
         <div v-if="calendar" class="pa-4">
           <!-- The title is the bare verb, so the calendar being published is named here. -->
-          <p class="font-weight-bold mb-2 agenda-calendar-link-name">{{ calendarName }}</p>
-          <p class="text-light-color">{{ $t('agenda.calendarPublish.explanation') }}</p>
+          <p class="text-body font-weight-bold mb-4 agenda-calendar-link-name">{{ calendarName }}</p>
+          <p class="text-body mb-4">{{ $t('agenda.calendarPublish.explanation') }}</p>
           <div
             v-if="state === 'loading'"
             class="d-flex justify-center py-4">
