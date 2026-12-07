@@ -888,6 +888,12 @@ function formatEventToSave(event) {
   if (event.creator) {
     delete event.creator;
   }
+  // The server sets the last modifier on each save and sends it for display
+  // only: the JSON reader of the event create and update endpoints refuses
+  // its identity entity
+  if (event.modifier) {
+    delete event.modifier;
+  }
   return event;
 }
 
