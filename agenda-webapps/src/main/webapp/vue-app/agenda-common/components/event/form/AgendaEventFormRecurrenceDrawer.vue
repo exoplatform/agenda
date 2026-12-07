@@ -13,7 +13,7 @@
         ref="form"
         class="ma-5">
         <div class="d-flex flex-row">
-          <label class="text-subtitle-1 flex-shrink-0 my-auto">
+          <label class="text-body font-weight-bold flex-shrink-0 my-auto">
             {{ $t('agenda.label.repeatEvery') }}
           </label>
           <v-text-field
@@ -38,7 +38,7 @@
         <div
           v-if="eventRecurrence.frequency === 'WEEKLY'"
           class="d-flex flex-column mt-4">
-          <label class="float-left text-subtitle-1 d-none d-md-inline">
+          <label class="float-left text-body font-weight-bold d-none d-md-inline">
             {{ $t('agenda.label.repeatOn') }}
           </label>
           <v-chip-group
@@ -64,7 +64,7 @@
 
         <div class="control-group">
           <div class="d-flex flex-column mt-3">
-            <div class="control-label text-subtitle-1">{{ $t('agenda.label.endRepeat') }}:</div>
+            <div class="control-label text-body font-weight-bold">{{ $t('agenda.label.endRepeat') }}:</div>
             <div class="controls ms-5">
               <v-radio-group v-model="recurrentEventDate">
                 <v-radio

@@ -7,11 +7,12 @@
         description="Event date options table"
         class="event-date-options-table mx-auto">
         <caption>
-          <em v-if="event.description">
-            <div v-sanitized-html="event.description" class="subtitle-1 text-wrap pb-4 rich-editor-content">
-              {{ event.description }}
-            </div>
-          </em>
+          <div
+            v-if="event.description"
+            v-sanitized-html="event.description"
+            class="text-body text-wrap pb-4 rich-editor-content">
+            {{ event.description }}
+          </div>
         </caption>
         <tr>
           <th id="participantsTitle" class="event-date-options-cell justify-center">

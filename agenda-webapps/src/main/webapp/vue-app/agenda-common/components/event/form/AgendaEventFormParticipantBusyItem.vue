@@ -59,7 +59,7 @@
        edge on the 8px the ordinary title gets from ms-2. The time row takes
        that ms-2 directly, so both lines start on the same edge. -->
   <div class="readonly-event">
-    <div class="text-truncate ms-1 caption font-weight-bold d-flex">
+    <div class="text-truncate ms-1 text-subtitle-font-size font-weight-bold d-flex">
       <exo-user-avatar
         v-if="identity"
         :identity="identity"
