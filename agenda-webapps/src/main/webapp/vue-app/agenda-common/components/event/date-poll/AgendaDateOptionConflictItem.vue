@@ -7,10 +7,10 @@
     <v-list-item-content class="pa-0">
       <v-list-item-title
         :style="textStyle"
-        class="white--text text-truncate subtitle-1">
+        class="white--text text-truncate text-body-font-size">
         {{ event.summary }}
       </v-list-item-title>
-      <v-list-item-subtitle class="text-truncate d-flex caption mt-1">
+      <v-list-item-subtitle class="text-truncate d-flex text-subtitle-font-size mt-1">
         <div :style="textStyle" class="d-inline-flex">
           <date-format
             :value="event.start"
