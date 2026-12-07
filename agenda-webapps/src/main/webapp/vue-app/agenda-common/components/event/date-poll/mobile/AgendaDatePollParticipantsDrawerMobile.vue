@@ -3,11 +3,11 @@
     <template
       slot="title">
       <div class="d-flex flex-grow-1">
-        <div class="my-auto body-1 flex-grow-0 me-2">
+        <div class="my-auto text-body flex-grow-0 me-2">
           <v-icon @click="close()">mdi-keyboard-backspace</v-icon>
         </div>
         <div class="flex-grow-0 d-flex flex-column">
-          <div class="flex-grow-0 d-flex flex-row body-2 font-weight-bold">
+          <div class="flex-grow-0 d-flex flex-row text-body font-weight-bold">
             <div class="me-1">
               {{ $t('agenda.datePollVoters') }}
             </div>
@@ -46,7 +46,7 @@
               </div>
             </div>
           </div>
-          <div class="text-subtitle-2 text-truncate text-capitalize"> {{ eventTitle }}</div>
+          <div class="text-subtitle text-truncate text-capitalize"> {{ eventTitle }}</div>
         </div>
       </div>
     </template>
