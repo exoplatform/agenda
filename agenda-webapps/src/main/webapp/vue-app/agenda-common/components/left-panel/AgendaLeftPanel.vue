@@ -21,7 +21,9 @@
       jump the main view to any day without leaving the current view type.
       no-title drops the coloured band Vuetify shows above the grid, and
       full-width makes the picker take the 220px column instead of its own
-      290px default, which would overflow the panel.
+      290px default, which would overflow the panel. px-4 puts the month row
+      and the grid 16px from the column's edge, like the toggle button, the
+      section titles and the calendar checkboxes.
     -->
     <v-date-picker
       v-model="pickerValue"
@@ -29,7 +31,7 @@
       :first-day-of-week="firstDayOfWeek"
       :locale="language"
       color="primary"
-      class="agenda-left-panel-mini-calendar date-picker-subtitle"
+      class="agenda-left-panel-mini-calendar date-picker-subtitle px-4"
       no-title
       flat
       full-width
