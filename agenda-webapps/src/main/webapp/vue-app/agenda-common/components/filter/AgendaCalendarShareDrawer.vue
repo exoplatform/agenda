@@ -43,8 +43,8 @@
       </template>
       <template slot="content">
         <div v-if="calendar" class="pa-4">
-          <p class="font-weight-bold mb-2 agenda-calendar-share-name">{{ calendarName }}</p>
-          <p class="text-light-color">{{ $t('agenda.calendarShare.explanation') }}</p>
+          <p class="text-body font-weight-bold mb-4 agenda-calendar-share-name">{{ calendarName }}</p>
+          <p class="text-body mb-4">{{ $t('agenda.calendarShare.explanation') }}</p>
           <!--
             The suggester answers users only: a share names a colleague, never
             a space or a group in this version, and the owner is left out by
