@@ -1158,8 +1158,6 @@
        column where a cell is ~27px wide. Compacted here rather than scaled
        with a transform, which would blur the text. */
     .agenda-left-panel-mini-calendar {
-      padding: 0 4px;
-
       /* the picker sits on the panel's own surface, not on a card */
       &.v-picker,
       .v-picker__body {
@@ -1167,7 +1165,7 @@
       }
 
       .v-date-picker-header {
-        padding: 0 4px;
+        padding: 0;
 
         /* month label: its type comes from the platform's
            date-picker-subtitle class on the picker */
