@@ -83,15 +83,24 @@
                   </template>
                   <v-list dense class="pa-0">
                     <v-list-item class="agenda-calendar-subscription-edit" @click="edit(subscription)">
+                      <v-list-item-icon class="me-3 justify-center">
+                        <v-icon size="16" class="icon-default-color">fas fa-edit</v-icon>
+                      </v-list-item-icon>
                       <v-list-item-title>{{ $t('agenda.calendarSubscription.edit') }}</v-list-item-title>
                     </v-list-item>
                     <v-list-item
                       :disabled="refreshingIds.includes(subscription.id)"
                       class="agenda-calendar-subscription-refresh"
                       @click="refresh(subscription)">
+                      <v-list-item-icon class="me-3 justify-center">
+                        <v-icon size="16" class="icon-default-color">fas fa-sync-alt</v-icon>
+                      </v-list-item-icon>
                       <v-list-item-title>{{ $t('agenda.calendarSubscription.refresh') }}</v-list-item-title>
                     </v-list-item>
                     <v-list-item class="agenda-calendar-subscription-unsubscribe" @click="confirmUnsubscribe(subscription)">
+                      <v-list-item-icon class="me-3 justify-center">
+                        <v-icon size="16" class="error-color">fas fa-unlink</v-icon>
+                      </v-list-item-icon>
                       <v-list-item-title class="error--text">{{ $t('agenda.calendarSubscription.unsubscribe') }}</v-list-item-title>
                     </v-list-item>
                   </v-list>
