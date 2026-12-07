@@ -30,7 +30,7 @@
       :aria-label="coverageSentence"
       class="d-flex flex-row align-center">
       <v-icon size="18" class="me-1 icon-default-color">fas fa-user-clock</v-icon>
-      <span class="caption">{{ checkedCount }}/{{ participantCount }}</span>
+      <span class="text-subtitle">{{ checkedCount }}/{{ participantCount }}</span>
     </div>
     <!-- THE REPORT. Body text, never a tooltip, and only when there is
          something to own up to.
@@ -50,13 +50,13 @@
     <template v-else>
       <div
         v-if="notDisclosedNames.length"
-        class="d-flex flex-row align-start caption">
+        class="d-flex flex-row align-start text-subtitle">
         <v-icon size="14" class="me-1 mt-1 icon-default-color">fas fa-eye-slash</v-icon>
         <span>{{ notDisclosedSentence }}</span>
       </div>
       <div
         v-if="failedNames.length"
-        class="d-flex flex-row align-start caption warning--text mt-1">
+        class="d-flex flex-row align-start text-subtitle-font-size warning--text mt-1">
         <v-icon
           size="14"
           color="warning"
