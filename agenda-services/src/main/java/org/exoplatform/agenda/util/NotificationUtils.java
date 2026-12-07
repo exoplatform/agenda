@@ -389,6 +389,18 @@ public class NotificationUtils {
 
   private static final String                                TEMPLATE_VARIABLE_EVENT_STATUS                 = "eventStatus";
 
+  /**
+   * The key of the {@link TemplateContext} entry naming the user a rendered
+   * notification is addressed to. The content links of the rich text a template
+   * renders show the title of their target only for that user, and a restricted
+   * label when the context names none. It holds the value of
+   * {@code MailTemplateContentTransformerService.RECIPIENT_KEY}
+   * (social-component-notification), which the transformer reads; it is a
+   * literal so that this module compiles against a social release that does
+   * not declare that constant.
+   */
+  private static final String                                RECIPIENT_KEY                                  = "RECIPIENT";
+
   private static volatile String                             defaultSite;
 
   private NotificationUtils() {
@@ -1387,7 +1399,9 @@ public class NotificationUtils {
     PluginKey pluginKey = notification.getKey();
     String pluginId = pluginKey.getId();
     ChannelKey channelKey = templateProvider.getChannelKey();
-    return TemplateContext.newChannelInstance(channelKey, pluginId, language);
+    TemplateContext templateContext = TemplateContext.newChannelInstance(channelKey, pluginId, language);
+    templateContext.put(RECIPIENT_KEY, notification.getTo());
+    return templateContext;
   }
 
   private static final void setMessageBody(TemplateContext templateContext, MessageInfo messageInfo) {
