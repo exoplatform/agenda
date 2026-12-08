@@ -31,6 +31,8 @@
     <io.meeds.mcp-server.version>7.3.x-SNAPSHOT</io.meeds.mcp-server.version>
     <!-- The mail reader's calendar-invitation SPI agenda implements (EXO-90866); provided, never shipped -->
     <addon.exo.email-connector.version>7.3.x-SNAPSHOT</addon.exo.email-connector.version>
+    <!-- The EventCalendarRights SPI of the web conferencing add-on that agenda implements (EXO-91690); provided, never shipped -->
+    <addon.exo.web-conferencing.version>7.3.x-SNAPSHOT</addon.exo.web-conferencing.version>
 
     <!-- ical4j dependencies -->
     <org.mnode.ical4j.version>3.2.19</org.mnode.ical4j.version>
@@ -65,6 +67,14 @@
         <groupId>org.exoplatform.addons.email-connector</groupId>
         <artifactId>email-connector-services</artifactId>
         <version>${addon.exo.email-connector.version}</version>
+        <scope>provided</scope>
+      </dependency>
+
+      <!-- The web conferencing add-on's EventCalendarRights, implemented by AgendaEventCalendarRights (EXO-91690) -->
+      <dependency>
+        <groupId>org.exoplatform.addons.web-conferencing</groupId>
+        <artifactId>web-conferencing-services</artifactId>
+        <version>${addon.exo.web-conferencing.version}</version>
         <scope>provided</scope>
       </dependency>
 
