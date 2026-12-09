@@ -14,17 +14,13 @@
       </v-checkbox>
     </v-list-item-content>
     <!--
-      Only a real manager of the space gets the menu: its one entry manages the
-      calendar's private iCal link, which the server refuses anyone else
-      (EXO-90252). acl.canPublish is the server's own answer — a member holding
-      the manager role, not a super-manager who is not one, which is why it is
-      not acl.canEdit. No menu on a space calendar not saved yet (id 0): it has nothing
-      a link could publish until it exists.
+      Real managers only (acl.canPublish, not canEdit: a super-manager is not one); an unsaved
+      calendar (id 0) keeps the space's subscriptions but has nothing to publish.
     -->
     <div class="hover-swap-parent hover-swap-touch-open d-flex align-self-stretch align-center">
       <div class="hover-swap-alt align-center">
         <v-list-item-action
-          v-if="canManageLink"
+          v-if="hasMenu"
           class="ma-0 agenda-calendar-actions">
           <v-menu
             :value="isRowMenuOpen('menu')"
@@ -48,6 +44,7 @@
                 the drawer, which is where a calendar is unpublished.
               -->
               <v-list-item
+                v-if="canManageLink"
                 :class="`agenda-calendar-link-action agenda-calendar-link-state-${linkStateOf(calendar)}`"
                 @click="openCalendarLink(calendar)">
                 <v-list-item-icon class="me-3 justify-center">
@@ -185,7 +182,26 @@ export default {
      * @returns {boolean} true for a saved calendar the user may publish
      */
     canManageLink() {
-      return !!this.calendar && Number(this.calendar.id) > 0 && !!this.calendar.acl && !!this.calendar.acl.canPublish;
+      return Number(this.calendar && this.calendar.id) > 0 && this.managesOwner;
+    },
+    /**
+     * Whether the current user is a real manager of the calendar's space, or
+     * the owner of a personal calendar: acl.canPublish, whether the calendar
+     * is saved or not.
+     *
+     * @returns {boolean} true when the user manages the calendar's owner
+     */
+    managesOwner() {
+      return !!this.calendar && !!this.calendar.acl && !!this.calendar.acl.canPublish;
+    },
+    /**
+     * Whether the row has an actions menu: a calendar the user may publish, or
+     * a space calendar whose subscriptions the user manages, saved or not.
+     *
+     * @returns {boolean} true when the menu has at least one entry
+     */
+    hasMenu() {
+      return this.canManageLink || (this.isSpaceCalendar && this.managesOwner);
     },
     /**
      * Whether the row is a space's calendar, whose managers manage the
