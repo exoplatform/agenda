@@ -211,6 +211,11 @@
       max-width: 100%;
     }
   }
+  /* A closing drawer gives the focus back to the row button that opened it; Vuetify's focus overlay
+     would then stay lit after a mouse click, so it shows on keyboard focus only (EXO-95809) */
+  .agenda-calendar-settings .v-btn:focus:not(:focus-visible):not(:hover)::before {
+    opacity: 0;
+  }
   .agenda-application {
     .agenda-body {
       min-height: ~"calc(100vh - 200px)";
