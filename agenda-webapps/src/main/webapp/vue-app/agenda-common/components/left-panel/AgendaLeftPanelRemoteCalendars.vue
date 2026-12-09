@@ -84,7 +84,7 @@
                 hide-details
                 @change="toggle(calendar)">
                 <template #label>
-                  <span class="d-block text-no-wrap overflow-hidden pe-2 text-fade-end">{{ calendar.name }}</span>
+                  <span class="agenda-calendar-name d-block text-no-wrap overflow-hidden pe-2">{{ calendar.name }}</span>
                 </template>
               </v-checkbox>
             </v-list-item-content>
