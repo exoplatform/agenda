@@ -195,7 +195,7 @@
      in the left panel and in the Filter calendars drawer, which the platform
      moves outside the agenda application: written at this level, the rule
      reaches both. The row's markup keeps a long name — a connected account
-     publishes its address inside the name — on one line and fades its end;
+     publishes its address inside the name — on one line and cuts its end;
      the input slot and the label have to be allowed to shrink below that
      line's width, so the name is cut rather than widening the row or spilling
      over its icons, the row content letting the checkbox halo overflow. The
@@ -210,6 +210,35 @@
       min-width: 0;
       max-width: 100%;
     }
+  }
+  /* A calendar's name ends on an ellipsis at rest; while the row's actions are open (hover, focus on one of its
+     buttons, a touch screen) it fades out over its last 8px instead, as the platform's .text-fade-end. A row
+     whose action group renders nothing keeps its ellipsis, and so does every row without :has() (EXO-95424) */
+  .agenda-calendar-name {
+    text-overflow: ellipsis;
+  }
+  .agenda-calendar-name-faded() {
+    text-overflow: clip;
+    -webkit-mask-image: ~"linear-gradient(to right, #000 calc(100% - 8px), transparent)" ~'; /** orientation=lt */ ';
+    -webkit-mask-image: ~"linear-gradient(to left, #000 calc(100% - 8px), transparent)" ~'; /** orientation=rt */ ';
+    mask-image: ~"linear-gradient(to right, #000 calc(100% - 8px), transparent)" ~'; /** orientation=lt */ ';
+    mask-image: ~"linear-gradient(to left, #000 calc(100% - 8px), transparent)" ~'; /** orientation=rt */ ';
+  }
+  .agenda-calendar-settings:hover:has(.hover-swap-alt > *),
+  .agenda-calendar-settings:has(.hover-swap-parent:focus-within) {
+    .agenda-calendar-name {
+      .agenda-calendar-name-faded();
+    }
+  }
+  @media (hover: none) {
+    .agenda-calendar-settings:has(.hover-swap-alt > *) .agenda-calendar-name {
+      .agenda-calendar-name-faded();
+    }
+  }
+  /* A closing drawer gives the focus back to the row button that opened it; Vuetify's focus overlay
+     would then stay lit after a mouse click, so it shows on keyboard focus only (EXO-95809) */
+  .agenda-calendar-settings .v-btn:focus:not(:focus-visible):not(:hover)::before {
+    opacity: 0;
   }
   .agenda-application {
     .agenda-body {

@@ -43,7 +43,7 @@
               hide-details
               @change="toggle(subscription)">
               <template #label>
-                <span class="d-block text-no-wrap overflow-hidden pe-2 text-fade-end">{{ subscription.name }}</span>
+                <span class="agenda-calendar-name d-block text-no-wrap overflow-hidden pe-2">{{ subscription.name }}</span>
               </template>
             </v-checkbox>
           </v-list-item-content>
