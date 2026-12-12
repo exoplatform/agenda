@@ -50,6 +50,8 @@ import org.exoplatform.services.listener.Asynchronous;
 import org.exoplatform.services.listener.Event;
 import org.exoplatform.services.listener.ListenerService;
 
+
+import jakarta.annotation.PostConstruct;
 /**
  * A meeting's new dates go to EVA's alerts (EXO-97365); any other change, or
  * a failure, stays out of the move.
@@ -142,16 +144,19 @@ class AgendaEventClashAlertListenerTest {
 
   /**
    * It listens, asynchronously, to the changes, answers and deletes of
-   * meetings (R1-4). Mutants: a registration or the annotation removed.
+   * meetings. Mutants: a registration or either annotation removed.
+   *
+   * @throws Exception never: the method exists
    */
   @Test
-  void itListensAsynchronouslyToChangesAnswersAndDeletes() {
+  void itListensAsynchronouslyToChangesAnswersAndDeletes() throws Exception {
     listener.init();
 
     verify(listenerService).addListener(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, listener);
     verify(listenerService).addListener(Utils.POST_EVENT_RESPONSE_SAVED, listener);
     verify(listenerService).addListener(Utils.POST_DELETE_AGENDA_EVENT_EVENT, listener);
     assertTrue(AgendaEventClashAlertListener.class.isAnnotationPresent(Asynchronous.class));
+    assertTrue(AgendaEventClashAlertListener.class.getMethod("init").isAnnotationPresent(PostConstruct.class));
   }
 
   /**

@@ -22,19 +22,19 @@ public class AgendaEventModification {
 
   /**
    * The start the event had before this change, when the change was compared
-   * with the stored event; null otherwise (EXO-97365).
+   * with the stored event; null otherwise. Transient: this object is also the
+   * web-socket message of the change, which needs no former dates.
    */
-  private ZonedDateTime                    formerStart;
+  private transient ZonedDateTime          formerStart;
 
   /**
    * The end the event had before this change, when the change was compared
-   * with the stored event; null otherwise (EXO-97365).
+   * with the stored event; null otherwise. Transient, as the start.
    */
-  private ZonedDateTime                    formerEnd;
+  private transient ZonedDateTime          formerEnd;
 
   /**
-   * Kept as the constructor all the fields used to make, before the former
-   * dates were added.
+   * Builds a change of an event with what changed.
    *
    * @param eventId the event
    * @param calendarId its calendar

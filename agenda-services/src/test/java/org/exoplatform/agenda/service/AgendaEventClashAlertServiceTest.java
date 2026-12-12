@@ -180,7 +180,7 @@ class AgendaEventClashAlertServiceTest {
   /**
    * A pair that already overlapped before the move, or a change that is not
    * a move, alerts no one, but the list keeps the clash, so its alert, if
-   * any, stands (R1-1). Mutants: the former dates not compared, the kept
+   * any, stands. Mutants: the former dates not compared, the kept
    * clash left out of the list.
    *
    * @throws Exception never: the services declare it
@@ -203,6 +203,25 @@ class AgendaEventClashAlertServiceTest {
     for (Map<String, String> sync : broadcasts(2)) {
       assertEquals("event:10|event:20", sync.get("keep"));
     }
+  }
+
+  /**
+   * The clashes of the first attendees only are read, past the cap. Mutant:
+   * the cap left out.
+   */
+  @Test
+  void aLargeMeetingHasItsFirstAttendeesRead() {
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(2), "All hands"));
+    List<EventAttendee> attendees = new ArrayList<>();
+    for (long id = 1; id <= AgendaEventClashAlertService.MAX_ATTENDEES + 1; id++) {
+      attendees.add(attendee(id, EventAttendeeResponse.ACCEPTED));
+    }
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(attendees));
+
+    service.eventChanged(20L, 0L, null, null);
+
+    verify(identityManager).getIdentity(String.valueOf(AgendaEventClashAlertService.MAX_ATTENDEES));
+    verify(identityManager, never()).getIdentity(String.valueOf(AgendaEventClashAlertService.MAX_ATTENDEES + 1));
   }
 
   /**
