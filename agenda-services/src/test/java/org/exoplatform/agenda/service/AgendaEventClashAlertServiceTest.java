@@ -1,0 +1,264 @@
+/*
+ * Copyright (C) 2026 eXo Platform SAS.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License
+ * as published by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <gnu.org/licenses>.
+ */
+package org.exoplatform.agenda.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.MockedStatic;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import org.exoplatform.agenda.constant.EventAttendeeResponse;
+import org.exoplatform.agenda.constant.EventStatus;
+import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventAttendee;
+import org.exoplatform.agenda.model.EventAttendeeList;
+import org.exoplatform.agenda.model.EventRecurrence;
+import org.exoplatform.agenda.model.ScheduleConflict;
+import org.exoplatform.agenda.model.ScheduleConflictEvent;
+import org.exoplatform.agenda.model.ScheduleConflicts;
+import org.exoplatform.agenda.util.NotificationUtils;
+import org.exoplatform.services.listener.ListenerService;
+import org.exoplatform.social.core.identity.model.Identity;
+import org.exoplatform.social.core.identity.provider.OrganizationIdentityProvider;
+import org.exoplatform.social.core.manager.IdentityManager;
+
+/**
+ * The clashes a moved meeting makes, handed to EVA's alerts (EXO-97365):
+ * one per other meeting each attendee who accepted it also accepted at the
+ * same time, then the list of the clashes that still stand, for every
+ * attendee but the one who moved it.
+ */
+@ExtendWith(MockitoExtension.class)
+class AgendaEventClashAlertServiceTest {
+
+  private static final ZonedDateTime        START = ZonedDateTime.now(ZoneOffset.UTC).plusDays(2).withNano(0);
+
+  @Mock
+  private AgendaEventService                eventService;
+
+  @Mock
+  private AgendaEventAttendeeService        attendeeService;
+
+  @Mock
+  private AgendaScheduleConflictService     conflictService;
+
+  @Mock
+  private IdentityManager                   identityManager;
+
+  @Mock
+  private ListenerService                   listenerService;
+
+  @InjectMocks
+  private AgendaEventClashAlertService      service;
+
+  private MockedStatic<NotificationUtils>   notificationUtils;
+
+  /** Links an event by its id, without a portal. */
+  @BeforeEach
+  void linkWithoutAPortal() {
+    notificationUtils = mockStatic(NotificationUtils.class);
+    notificationUtils.when(() -> NotificationUtils.getEventURL(anyLong()))
+                     .thenAnswer(invocation -> "/agenda?eventId=" + invocation.getArgument(0));
+  }
+
+  /** Takes the stub away. */
+  @AfterEach
+  void forgetTheLinks() {
+    notificationUtils.close();
+  }
+
+  /**
+   * Mary accepted the moved meeting and another one an hour later, which
+   * now overlaps it, and a third one back to back with it: one clash, named
+   * by both meetings' ids in order, then her list keeping it. John, who
+   * moved it, hears nothing. Mutants: the mover warned, back to back counted
+   * a clash, the keep-list not sent.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aMoveHandsOverEachClashOfEachAttendeeButTheMover() throws Exception {
+    Event moved = event(20L, START, START.plusHours(2), "Review");
+    Event overlapping = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    Event backToBack = event(30L, START.plusHours(2), START.plusHours(3), "Lunch");
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED),
+                                                                                         attendee(2L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L))
+                                                                                 .thenReturn(new ScheduleConflicts(List.of(conflict(moved,
+                                                                                                                                    overlapping,
+                                                                                                                                    backToBack)),
+                                                                                                                   false));
+
+    assertEquals(1, service.eventDatesChanged(20L, 2L));
+
+    List<Map<String, String>> broadcasts = broadcasts(2);
+    Map<String, String> clash = broadcasts.get(0);
+    assertEquals("mary", clash.get("user"));
+    assertEquals("MEETING_CLASH", clash.get("kind"));
+    assertEquals("event:10|event:20", clash.get("item"));
+    assertEquals("Review", clash.get("title"));
+    assertEquals("Budget", clash.get("otherTitle"));
+    assertEquals(START.toInstant().toString(), clash.get("start"));
+    assertEquals("/agenda?eventId=10", clash.get("otherLink"));
+    Map<String, String> sync = broadcasts.get(1);
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", "event:10|event:20"), sync);
+    verify(conflictService, never()).getScheduleConflicts(any(), any(), eq(2L));
+  }
+
+  /**
+   * An attendee who did not accept the moved meeting, or the other one,
+   * gets no clash but the list, which retires the ones the move resolved.
+   * Mutant: the response of either meeting not read.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void anAttendeeWhoDidNotAcceptGetsTheEmptyList() throws Exception {
+    Event moved = event(20L, START, START.plusHours(2), "Review");
+    Event tentative = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED),
+                                                                                         attendee(3L, EventAttendeeResponse.TENTATIVE))));
+    user(1L, "mary");
+    user(3L, "paul");
+    ScheduleConflict conflict = conflict(moved, tentative);
+    conflict.getEvents().get(1).setResponse(EventAttendeeResponse.TENTATIVE);
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L)).thenReturn(new ScheduleConflicts(List.of(conflict),
+                                                                                                                      false));
+
+    assertEquals(0, service.eventDatesChanged(20L, 2L));
+
+    List<Map<String, String>> broadcasts = broadcasts(2);
+    assertEquals("", broadcasts.get(0).get("keep"));
+    assertEquals("paul", broadcasts.get(1).get("user"));
+    assertEquals("", broadcasts.get(1).get("keep"));
+    verify(conflictService, never()).getScheduleConflicts(any(), any(), eq(3L));
+  }
+
+  /**
+   * A series, a cancelled meeting, one over, or one longer than a quarter
+   * is not read. Mutants: each test of {@code isSingleMeeting} dropped.
+   */
+  @Test
+  void onlyASingleMeetingStillToComeIsRead() {
+    assertTrue(AgendaEventClashAlertService.isSingleMeeting(event(1L, START, START.plusHours(1), "a")));
+
+    Event series = event(1L, START, START.plusHours(1), "a");
+    series.setRecurrence(new EventRecurrence());
+    Event date = event(1L, START, START.plusHours(1), "a");
+    date.setParentId(5L);
+    Event cancelled = event(1L, START, START.plusHours(1), "a");
+    cancelled.setStatus(EventStatus.CANCELLED);
+    Event over = event(1L, START.minusDays(3), START.minusDays(3).plusHours(1), "a");
+    Event tooLong = event(1L, START, START.plusDays(93), "a");
+
+    for (Event event : List.of(series, date, cancelled, over, tooLong)) {
+      assertFalse(AgendaEventClashAlertService.isSingleMeeting(event));
+    }
+  }
+
+  /**
+   * @param count how many maps were broadcast
+   * @return them, in order
+   * @throws Exception never: the listener service declares it
+   */
+  @SuppressWarnings("unchecked")
+  private List<Map<String, String>> broadcasts(int count) throws Exception {
+    ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
+    verify(listenerService, times(count)).broadcast(eq(AgendaEventClashAlertService.CANDIDATE_EVENT),
+                                                                        eq(null),
+                                                                        data.capture());
+    return data.getAllValues();
+  }
+
+  /**
+   * @param id the id
+   * @param start its start
+   * @param end its end
+   * @param summary its title
+   * @return a confirmed single meeting
+   */
+  private static Event event(long id, ZonedDateTime start, ZonedDateTime end, String summary) {
+    Event event = new Event();
+    event.setId(id);
+    event.setStart(start);
+    event.setEnd(end);
+    event.setSummary(summary);
+    event.setStatus(EventStatus.CONFIRMED);
+    return event;
+  }
+
+  /**
+   * @param identityId the attendee
+   * @param response their answer
+   * @return the row
+   */
+  private static EventAttendee attendee(long identityId, EventAttendeeResponse response) {
+    return new EventAttendee(identityId, 20L, identityId, response);
+  }
+
+  /**
+   * @param moved the moved meeting, accepted
+   * @param others the other meetings of the clash, accepted
+   * @return the clash
+   */
+  private static ScheduleConflict conflict(Event moved, Event... others) {
+    List<ScheduleConflictEvent> events = new ArrayList<>();
+    events.add(new ScheduleConflictEvent(moved, EventAttendeeResponse.ACCEPTED, false));
+    for (Event other : others) {
+      events.add(new ScheduleConflictEvent(other, EventAttendeeResponse.ACCEPTED, false));
+    }
+    return new ScheduleConflict(events, moved.getStart(), moved.getEnd());
+  }
+
+  /**
+   * @param identityId an identity
+   * @param userName its user's name, an enabled user
+   */
+  private void user(long identityId, String userName) {
+    Identity identity = new Identity(OrganizationIdentityProvider.NAME, userName);
+    identity.setId(String.valueOf(identityId));
+    identity.setEnable(true);
+    when(identityManager.getIdentity(String.valueOf(identityId))).thenReturn(identity);
+  }
+
+}

@@ -1,0 +1,251 @@
+/*
+ * Copyright (C) 2026 eXo Platform SAS.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License
+ * as published by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <gnu.org/licenses>.
+ */
+package org.exoplatform.agenda.service;
+
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import org.exoplatform.agenda.constant.EventAttendeeResponse;
+import org.exoplatform.agenda.constant.EventAvailability;
+import org.exoplatform.agenda.constant.EventStatus;
+import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventAttendee;
+import org.exoplatform.agenda.model.EventAttendeeList;
+import org.exoplatform.agenda.model.ScheduleConflict;
+import org.exoplatform.agenda.model.ScheduleConflictEvent;
+import org.exoplatform.agenda.model.ScheduleConflicts;
+import org.exoplatform.agenda.util.NotificationUtils;
+import org.exoplatform.services.listener.ListenerService;
+import org.exoplatform.services.log.ExoLogger;
+import org.exoplatform.services.log.Log;
+import org.exoplatform.social.core.identity.model.Identity;
+import org.exoplatform.social.core.manager.IdentityManager;
+
+/**
+ * Tells EVA's alerts (EXO-97365) which attendees a moved meeting now clashes
+ * for: each user who accepted it and accepted another meeting at the same
+ * time. Rules only, no model. The alerts belong to the AI add-on, which this
+ * one does not depend on: each clash is handed over through the
+ * {@value #CANDIDATE_EVENT} event as a plain map, then one map per attendee
+ * lists the clashes of the moved meeting that still stand, so that EVA
+ * retires the ones the move resolved. The user who moved it, who just saw
+ * their own calendar, is not warned. A series and its dates are not read:
+ * only a single meeting.
+ */
+@Service
+public class AgendaEventClashAlertService {
+
+  /** The event EVA's alerts listen to, with a {@code Map<String, String>} as its data. */
+  public static final String       CANDIDATE_EVENT = "ai.alert.candidate";
+
+  /** The kind of the alerts this service hands over. */
+  static final String              KIND            = "MEETING_CLASH";
+
+  private static final Log         LOG             = ExoLogger.getLogger(AgendaEventClashAlertService.class);
+
+  /** The longest meeting read: the conflicts' window is a quarter at most. */
+  private static final long        MAX_DAYS        = 92;
+
+  @Autowired
+  private AgendaEventService            eventService;
+
+  @Autowired
+  private AgendaEventAttendeeService    attendeeService;
+
+  @Autowired
+  private AgendaScheduleConflictService conflictService;
+
+  @Autowired
+  private IdentityManager               identityManager;
+
+  @Autowired
+  private ListenerService               listenerService;
+
+  /**
+   * Hands EVA the clashes a meeting's new dates make for its attendees.
+   *
+   * @param eventId the meeting whose dates changed
+   * @param modifierId the identity of the user who changed them
+   * @return how many clashes were handed over
+   */
+  public int eventDatesChanged(long eventId, long modifierId) {
+    Event event = eventService.getEventById(eventId);
+    if (!isSingleMeeting(event)) {
+      return 0;
+    }
+    int clashes = 0;
+    for (EventAttendee attendee : userAttendees(eventId)) {
+      if (attendee.getIdentityId() == modifierId) {
+        continue;
+      }
+      String userName = userName(attendee.getIdentityId());
+      if (userName == null) {
+        continue;
+      }
+      Set<String> kept = new LinkedHashSet<>();
+      if (attendee.getResponse() == EventAttendeeResponse.ACCEPTED) {
+        for (Map<String, String> clash : clashesOf(event, attendee.getIdentityId())) {
+          clash.put("user", userName);
+          kept.add(clash.get("item"));
+          broadcast(clash);
+          clashes++;
+        }
+      }
+      Map<String, String> sync = new HashMap<>();
+      sync.put("user", userName);
+      sync.put("kind", KIND);
+      sync.put("scope", eventKey(event));
+      sync.put("keep", String.join(",", kept));
+      broadcast(sync);
+    }
+    return clashes;
+  }
+
+  /**
+   * @param event a meeting
+   * @return true when it is a single meeting, not cancelled, that takes time,
+   *         not over yet and no longer than a quarter
+   */
+  static boolean isSingleMeeting(Event event) {
+    return event != null && event.getRecurrence() == null && event.getOccurrence() == null && event.getParentId() == 0
+        && event.getStatus() != EventStatus.CANCELLED && event.getAvailability() != EventAvailability.FREE
+        && event.getStart() != null && event.getEnd() != null && event.getStart().isBefore(event.getEnd())
+        && event.getEnd().isAfter(ZonedDateTime.now(event.getEnd().getZone()))
+        && event.getStart().plusDays(MAX_DAYS).isAfter(event.getEnd());
+  }
+
+  /**
+   * @param event a moved meeting the user accepted
+   * @param identityId the user's identity
+   * @return one map per other meeting the user accepted that overlaps it
+   */
+  List<Map<String, String>> clashesOf(Event event, long identityId) {
+    ScheduleConflicts conflicts;
+    try {
+      conflicts = conflictService.getScheduleConflicts(event.getStart(), event.getEnd(), identityId);
+    } catch (IllegalAccessException | RuntimeException e) {
+      LOG.debug("The clashes of meeting {} for identity {} can't be read", event.getId(), identityId, e);
+      return List.of();
+    }
+    List<Map<String, String>> clashes = new ArrayList<>();
+    for (ScheduleConflict conflict : conflicts.getConflicts()) {
+      conflict.getEvents()
+              .stream()
+              .filter(other -> other.getResponse() == EventAttendeeResponse.ACCEPTED)
+              .map(ScheduleConflictEvent::getEvent)
+              .filter(other -> !eventKey(other).equals(eventKey(event)))
+              .filter(other -> overlaps(event, other))
+              .forEach(other -> clashes.add(clash(event, other)));
+    }
+    return clashes;
+  }
+
+  /**
+   * @param event the moved meeting
+   * @param other the meeting it now clashes with
+   * @return the clash, without its user
+   */
+  private static Map<String, String> clash(Event event, Event other) {
+    String first = eventKey(event);
+    String second = eventKey(other);
+    Map<String, String> clash = new HashMap<>();
+    clash.put("kind", KIND);
+    clash.put("item", first.compareTo(second) < 0 ? first + "|" + second : second + "|" + first);
+    clash.put("state", String.join("|",
+                                   first,
+                                   event.getStart().toInstant().toString(),
+                                   event.getEnd().toInstant().toString(),
+                                   second,
+                                   other.getStart().toInstant().toString(),
+                                   other.getEnd().toInstant().toString()));
+    clash.put("title", StringUtils.defaultString(event.getSummary()));
+    clash.put("start", event.getStart().toInstant().toString());
+    clash.put("end", event.getEnd().toInstant().toString());
+    clash.put("link", NotificationUtils.getEventURL(event.getId()));
+    clash.put("otherTitle", StringUtils.defaultString(other.getSummary()));
+    clash.put("otherStart", other.getStart().toInstant().toString());
+    clash.put("otherLink", other.getId() > 0 ? NotificationUtils.getEventURL(other.getId())
+                                             : NotificationUtils.getEventURL(other.getParentId()));
+    return clash;
+  }
+
+  /**
+   * @param event a meeting, or a date of a series
+   * @return its key: its id, or its series' id and the date's start
+   */
+  static String eventKey(Event event) {
+    if (event.getId() > 0) {
+      return "event:" + event.getId();
+    }
+    return "event:" + event.getParentId() + "@" + event.getStart().toEpochSecond();
+  }
+
+  /**
+   * The strict overlap rule of the schedule conflicts: back to back is no
+   * clash.
+   *
+   * @param event a meeting
+   * @param other another one
+   * @return true when they share at least one instant
+   */
+  static boolean overlaps(Event event, Event other) {
+    return event.getStart().isBefore(other.getEnd()) && other.getStart().isBefore(event.getEnd());
+  }
+
+  /**
+   * @param eventId a meeting
+   * @return every attendee row of it, each user once with their own
+   *         response; a space's row, which stands for its members, is not read
+   */
+  private List<EventAttendee> userAttendees(long eventId) {
+    EventAttendeeList attendees = attendeeService.getEventAttendees(eventId);
+    return attendees == null ? List.of() : attendees.getEventAttendees();
+  }
+
+  /**
+   * @param identityId an identity
+   * @return the user's name, null for a space, a deleted or a disabled user
+   */
+  private String userName(long identityId) {
+    Identity identity = identityManager.getIdentity(String.valueOf(identityId));
+    if (identity == null || !identity.isUser() || identity.isDeleted() || !identity.isEnable()) {
+      return null;
+    }
+    return identity.getRemoteId();
+  }
+
+  /**
+   * @param data the map EVA's alerts read
+   */
+  private void broadcast(Map<String, String> data) {
+    try {
+      listenerService.broadcast(CANDIDATE_EVENT, null, data);
+    } catch (Exception e) { // NOSONAR the listener service declares Exception, and a failure never fails the move
+      LOG.warn("A meeting clash couldn't be handed to EVA's alerts", e);
+    }
+  }
+
+}
