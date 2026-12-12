@@ -2819,6 +2819,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     // dropped from the event: a listener reading the attendees afterwards would
     // never see the users the invitation just disappeared for
     List<EventAttendee> previousAttendees = attendeeService.getEventAttendees(eventId).getEventAttendees();
+    if (eventModifications.hasModifiedDate()) {
+      eventModifications.setFormerAcceptedIdentityIds(acceptedIdentityIds(previousAttendees));
+    }
     Set<AgendaEventModificationType> attendeeModifications = attendeeService.saveEventAttendees(updatedEvent,
                                                                                                 attendees,
                                                                                                 userIdentityId,
@@ -3035,6 +3038,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     AgendaEventModification eventModifications = new AgendaEventModification(eventId, event.getCalendarId(), userIdentityId);
     eventModifications.addModificationType(AgendaEventModificationType.UPDATED);
     Utils.detectEventModifiedFields(event, originalEvent, eventModifications);
+    if (eventModifications.hasModifiedDate()) {
+      eventModifications.setFormerAcceptedIdentityIds(acceptedIdentityIds(attendeeService.getEventAttendees(eventId)
+                                                                                         .getEventAttendees()));
+    }
     if (event.getOccurrence() != null && eventModifications.hasModifiedDate()) {
       event.getOccurrence().setDatesModified(true);
     }
@@ -4044,6 +4051,19 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     // Not part of the attendee service's contract either: the mark is written
     // inside the decide step that wrote the limit
     ((AgendaEventAttendeeServiceImpl) attendeeService).writeCapacityReachedDate(eventId);
+  }
+
+  /**
+   * @param attendees an event's attendee rows, read before a change is saved
+   * @return the identities among them whose answer is
+   *         {@link EventAttendeeResponse#ACCEPTED}: what a move starts over, so
+   *         that a listener of the change still knows who had accepted
+   */
+  private static Set<Long> acceptedIdentityIds(List<EventAttendee> attendees) {
+    return attendees.stream()
+                    .filter(attendee -> attendee.getResponse() == EventAttendeeResponse.ACCEPTED)
+                    .map(EventAttendee::getIdentityId)
+                    .collect(Collectors.toSet());
   }
 
   private void resetResponses(long eventId, Set<Long> keptIdentityIds) {
