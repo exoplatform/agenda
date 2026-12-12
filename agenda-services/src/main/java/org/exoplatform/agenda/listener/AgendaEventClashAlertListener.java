@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import org.exoplatform.agenda.constant.AgendaEventModificationType;
+import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.model.AgendaEventModification;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventAttendeeList;
@@ -75,7 +76,10 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
   public void onEvent(Event<Object, Object> event) {
     try {
       if (Utils.POST_EVENT_RESPONSE_SAVED.equals(event.getEventName())) {
+        // NEEDS_ACTION is no answer an attendee gives: it is the start over of
+        // a move, whose clashes the update itself hands over
         if (event.getData() instanceof EventAttendee attendee
+            && attendee.getResponse() != EventAttendeeResponse.NEEDS_ACTION
             && (!(event.getSource() instanceof EventAttendee old) || old.getResponse() != attendee.getResponse())) {
           clashAlertService.attendeeAnswered(attendee.getEventId(), attendee.getIdentityId());
         }
@@ -88,7 +92,8 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
           clashAlertService.eventChanged(modification.getEventId(),
                                          modification.getModifierId(),
                                          moved ? modification.getFormerStart() : null,
-                                         moved ? modification.getFormerEnd() : null);
+                                         moved ? modification.getFormerEnd() : null,
+                                         moved ? modification.getFormerAcceptedIdentityIds() : null);
         }
       }
     } catch (RuntimeException e) {

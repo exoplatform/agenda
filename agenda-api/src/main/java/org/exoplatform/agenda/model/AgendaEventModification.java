@@ -34,6 +34,15 @@ public class AgendaEventModification {
   private transient ZonedDateTime          formerEnd;
 
   /**
+   * The identities of the attendees who had accepted the event before this
+   * change, read before it was saved; null when the change did not read them.
+   * A move of a confirmed or tentative event starts every answer over but the
+   * modifier's, so a listener reading the answers afterwards no longer sees
+   * who had accepted. Transient, as the former dates.
+   */
+  private transient Set<Long>              formerAcceptedIdentityIds;
+
+  /**
    * Builds a change of an event with what changed.
    *
    * @param eventId the event

@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -97,14 +98,15 @@ class AgendaEventClashAlertListenerTest {
     AgendaEventModification title = new AgendaEventModification(20L, 1L, 2L);
     title.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, title, null));
-    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any());
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
 
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.START_DATE_UPDATED);
     moved.setFormerStart(FORMER_START);
     moved.setFormerEnd(FORMER_START.plusHours(1));
+    moved.setFormerAcceptedIdentityIds(Set.of(5L));
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, moved, null));
-    verify(clashAlertService).eventChanged(20L, 2L, FORMER_START, FORMER_START.plusHours(1));
+    verify(clashAlertService).eventChanged(20L, 2L, FORMER_START, FORMER_START.plusHours(1), Set.of(5L));
   }
 
   /**
@@ -118,8 +120,8 @@ class AgendaEventClashAlertListenerTest {
     cancelled.setFormerStart(FORMER_START);
     cancelled.setFormerEnd(FORMER_START.plusHours(1));
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, cancelled, null));
-    // a change of status is no move: no former dates are passed
-    verify(clashAlertService).eventChanged(20L, 2L, null, null);
+    // a change of status is no move: no former dates nor answers are passed
+    verify(clashAlertService).eventChanged(20L, 2L, null, null, null);
 
     EventAttendeeList attendees = new EventAttendeeList(List.of());
     listener.onEvent(new Event<>(Utils.POST_DELETE_AGENDA_EVENT_EVENT, new AgendaEventModification(21L, 1L, 2L), attendees));
@@ -140,6 +142,19 @@ class AgendaEventClashAlertListenerTest {
                                  accepted,
                                  new EventAttendee(1L, 10L, 5L, EventAttendeeResponse.DECLINED)));
     verify(clashAlertService).attendeeAnswered(10L, 5L);
+  }
+
+  /**
+   * The start over of a move is no answer: it is not handed over, so that it
+   * does not retire the clash the move hands over. Mutant: the NEEDS_ACTION
+   * test dropped.
+   */
+  @Test
+  void aMoveStartingTheAnswersOverIsNoAnswer() {
+    listener.onEvent(new Event<>(Utils.POST_EVENT_RESPONSE_SAVED,
+                                 new EventAttendee(1L, 10L, 5L, EventAttendeeResponse.ACCEPTED),
+                                 new EventAttendee(1L, 10L, 5L, EventAttendeeResponse.NEEDS_ACTION)));
+    verify(clashAlertService, never()).attendeeAnswered(anyLong(), anyLong());
   }
 
   /**
@@ -165,13 +180,13 @@ class AgendaEventClashAlertListenerTest {
    */
   @Test
   void aFailureStaysOutOfTheMove() {
-    doThrow(new IllegalStateException("down")).when(clashAlertService).eventChanged(anyLong(), anyLong(), any(), any());
+    doThrow(new IllegalStateException("down")).when(clashAlertService).eventChanged(anyLong(), anyLong(), any(), any(), any());
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.END_DATE_UPDATED);
 
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, moved, null));
 
-    verify(clashAlertService).eventChanged(20L, 2L, null, null);
+    verify(clashAlertService).eventChanged(20L, 2L, null, null, null);
   }
 
 }

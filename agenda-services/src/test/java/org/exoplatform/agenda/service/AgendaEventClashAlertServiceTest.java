@@ -33,6 +33,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -145,6 +146,37 @@ class AgendaEventClashAlertServiceTest {
     Map<String, String> sync = broadcasts.get(1);
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", "event:10|event:20"), sync);
     assertEquals(Map.of("user", "john", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(2));
+  }
+
+  /**
+   * A move by John started Mary's answer over: she had accepted the moved
+   * meeting before it, and still accepts the other one, so the clash is hers,
+   * since the move, not she, took her answer back. Without her former answer
+   * she gets none. Mutant: the former answer not read.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aMoveThatStartedTheAnswersOverStillWarnsWhoHadAccepted() throws Exception {
+    Event moved = event(20L, START, START.plusHours(2), "Review");
+    Event overlapping = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.NEEDS_ACTION),
+                                                                                         attendee(2L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+    user(2L, "john");
+    ScheduleConflict conflict = conflict(moved, overlapping);
+    conflict.getEvents().get(0).setResponse(EventAttendeeResponse.NEEDS_ACTION);
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L)).thenReturn(new ScheduleConflicts(List.of(conflict),
+                                                                                                                      false));
+
+    assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of()));
+    assertEquals(1, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of(1L, 2L)));
+
+    List<Map<String, String>> broadcasts = broadcasts(5);
+    assertEquals("", broadcasts.get(0).get("keep"));
+    assertEquals("mary", broadcasts.get(2).get("user"));
+    assertEquals("event:10|event:20", broadcasts.get(2).get("item"));
   }
 
   /**

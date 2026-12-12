@@ -108,6 +108,30 @@ public class AgendaEventClashAlertService {
    * @return how many clashes were handed over
    */
   public int eventChanged(long eventId, long modifierId, ZonedDateTime formerStart, ZonedDateTime formerEnd) {
+    return eventChanged(eventId, modifierId, formerStart, formerEnd, null);
+  }
+
+  /**
+   * Hands EVA the clashes of a meeting that changed, as
+   * {@link #eventChanged(long, long, ZonedDateTime, ZonedDateTime)} does, for
+   * a move that started the answers over: an attendee who had accepted the
+   * meeting before the move still counts as accepting it, since the move, not
+   * the attendee, took the answer back, and the clash is why they must answer
+   * again.
+   *
+   * @param eventId the meeting that changed
+   * @param modifierId the identity of the user who changed it
+   * @param formerStart the start before the change, null when not a move
+   * @param formerEnd the end before the change, null when not a move
+   * @param formerAcceptedIdentityIds the identities that had accepted the
+   *          meeting before the change, null when not read
+   * @return how many clashes were handed over
+   */
+  public int eventChanged(long eventId,
+                          long modifierId,
+                          ZonedDateTime formerStart,
+                          ZonedDateTime formerEnd,
+                          Set<Long> formerAcceptedIdentityIds) {
     Event event = eventService.getEventById(eventId);
     if (event == null || isSeries(event)) {
       return 0;
@@ -122,7 +146,9 @@ public class AgendaEventClashAlertService {
     }
     int clashes = 0;
     for (EventAttendee attendee : attendees) {
-      clashes += attendeeChanged(event, attendee, modifierId, formerStart, formerEnd);
+      boolean acceptedBefore = formerStart != null && formerAcceptedIdentityIds != null
+          && formerAcceptedIdentityIds.contains(attendee.getIdentityId());
+      clashes += attendeeChanged(event, attendee, modifierId, formerStart, formerEnd, acceptedBefore);
     }
     return clashes;
   }
@@ -143,7 +169,7 @@ public class AgendaEventClashAlertService {
     userAttendees(eventId).stream()
                           .filter(attendee -> attendee.getIdentityId() == identityId)
                           .findFirst()
-                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId, null, null));
+                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId, null, null, false));
   }
 
   /**
@@ -170,20 +196,23 @@ public class AgendaEventClashAlertService {
    * @param actorId the identity of the user who made the change
    * @param formerStart the start before the change, null when not a move
    * @param formerEnd the end before the change, null when not a move
+   * @param acceptedBefore whether the attendee had accepted the meeting before
+   *          a move that started the answers over
    * @return how many clashes were handed over for the attendee
    */
   private int attendeeChanged(Event event,
                               EventAttendee attendee,
                               long actorId,
                               ZonedDateTime formerStart,
-                              ZonedDateTime formerEnd) {
+                              ZonedDateTime formerEnd,
+                              boolean acceptedBefore) {
     String userName = userName(attendee.getIdentityId());
     if (userName == null) {
       return 0;
     }
     Set<String> kept = new LinkedHashSet<>();
     int clashes = 0;
-    if (attendee.getResponse() == EventAttendeeResponse.ACCEPTED && isSingleMeeting(event)) {
+    if ((acceptedBefore || attendee.getResponse() == EventAttendeeResponse.ACCEPTED) && isSingleMeeting(event)) {
       for (Event other : clashingMeetings(event, attendee.getIdentityId())) {
         Map<String, String> clash = clash(event, other);
         kept.add(clash.get("item"));
