@@ -1,5 +1,6 @@
 package org.exoplatform.agenda.model;
 
+import java.time.ZonedDateTime;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -8,7 +9,6 @@ import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import lombok.*;
 
 @Data
-@AllArgsConstructor
 @NoArgsConstructor
 public class AgendaEventModification {
 
@@ -19,6 +19,35 @@ public class AgendaEventModification {
   private long                             modifierId;
 
   private Set<AgendaEventModificationType> modificationTypes;
+
+  /**
+   * The start the event had before this change, when the change was compared
+   * with the stored event; null otherwise (EXO-97365).
+   */
+  private ZonedDateTime                    formerStart;
+
+  /**
+   * The end the event had before this change, when the change was compared
+   * with the stored event; null otherwise (EXO-97365).
+   */
+  private ZonedDateTime                    formerEnd;
+
+  /**
+   * Kept as the constructor all the fields used to make, before the former
+   * dates were added.
+   *
+   * @param eventId the event
+   * @param calendarId its calendar
+   * @param modifierId the identity of the user who changed it
+   * @param modificationTypes what changed
+   */
+  public AgendaEventModification(long eventId,
+                                 long calendarId,
+                                 long modifierId,
+                                 Set<AgendaEventModificationType> modificationTypes) {
+    this(eventId, calendarId, modifierId);
+    this.modificationTypes = modificationTypes;
+  }
 
   public AgendaEventModification(long eventId, long calendarId, long modifierId) {
     this.eventId = eventId;

@@ -52,9 +52,10 @@ import org.exoplatform.social.core.manager.IdentityManager;
  * {@value #CANDIDATE_EVENT} event as a plain map, then one map per attendee
  * lists the clashes of the meeting that still stand, so that EVA retires the
  * ones a move, a cancellation, a decline or a delete resolved: EVA checks
- * only that a clash is still to come before it sends it. The user who made
- * the change, who just saw their own calendar, gets no new clash. A series
- * and its dates are not read: only a single meeting.
+ * only that a clash is still to come before it sends it. A clash is handed
+ * over only when a move made it, never for a pair that already overlapped.
+ * The user who made the change, who just saw their own calendar, gets no new
+ * clash. A series and its dates are not read: only a single meeting.
  */
 @Service
 public class AgendaEventClashAlertService {
@@ -66,6 +67,13 @@ public class AgendaEventClashAlertService {
   static final String              KIND            = "MEETING_CLASH";
 
   private static final Log         LOG             = ExoLogger.getLogger(AgendaEventClashAlertService.class);
+
+  /**
+   * The most attendees whose clashes one change reads: each read is a
+   * calendar query on the single thread every add-on's asynchronous
+   * listeners share.
+   */
+  static final int                 MAX_ATTENDEES   = 200;
 
   /** The longest meeting read: the conflicts' window is a quarter at most. */
   private static final long        MAX_DAYS        = 92;
@@ -86,23 +94,35 @@ public class AgendaEventClashAlertService {
   private ListenerService               listenerService;
 
   /**
-   * Hands EVA the clashes a meeting's change makes for its attendees, and to
+   * Hands EVA the clashes a meeting's move makes for its attendees, and to
    * each of them the clashes of that meeting that still stand, which retires
-   * the others: a move, a cancellation, a meeting over. The user who changed
-   * it gets the list but no new clash.
+   * the others: a move, a cancellation, a meeting over. A clash is new only
+   * when the other meeting did not overlap the meeting's former dates: a
+   * pair that already overlapped, or a change of status, alerts no one. The
+   * user who changed it gets no new clash.
    *
    * @param eventId the meeting that changed
    * @param modifierId the identity of the user who changed it
+   * @param formerStart the start before the change, null when not a move
+   * @param formerEnd the end before the change, null when not a move
    * @return how many clashes were handed over
    */
-  public int eventChanged(long eventId, long modifierId) {
+  public int eventChanged(long eventId, long modifierId, ZonedDateTime formerStart, ZonedDateTime formerEnd) {
     Event event = eventService.getEventById(eventId);
     if (event == null || isSeries(event)) {
       return 0;
     }
+    List<EventAttendee> attendees = userAttendees(eventId);
+    if (attendees.size() > MAX_ATTENDEES) {
+      LOG.warn("Meeting {} has {} attendees: the clashes of the first {} only are handed to EVA's alerts",
+               eventId,
+               attendees.size(),
+               MAX_ATTENDEES);
+      attendees = attendees.subList(0, MAX_ATTENDEES);
+    }
     int clashes = 0;
-    for (EventAttendee attendee : userAttendees(eventId)) {
-      clashes += attendeeChanged(event, attendee, modifierId);
+    for (EventAttendee attendee : attendees) {
+      clashes += attendeeChanged(event, attendee, modifierId, formerStart, formerEnd);
     }
     return clashes;
   }
@@ -123,7 +143,7 @@ public class AgendaEventClashAlertService {
     userAttendees(eventId).stream()
                           .filter(attendee -> attendee.getIdentityId() == identityId)
                           .findFirst()
-                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId));
+                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId, null, null));
   }
 
   /**
@@ -148,26 +168,47 @@ public class AgendaEventClashAlertService {
    * @param event a meeting that changed
    * @param attendee one of its attendees
    * @param actorId the identity of the user who made the change
+   * @param formerStart the start before the change, null when not a move
+   * @param formerEnd the end before the change, null when not a move
    * @return how many clashes were handed over for the attendee
    */
-  private int attendeeChanged(Event event, EventAttendee attendee, long actorId) {
+  private int attendeeChanged(Event event,
+                              EventAttendee attendee,
+                              long actorId,
+                              ZonedDateTime formerStart,
+                              ZonedDateTime formerEnd) {
     String userName = userName(attendee.getIdentityId());
     if (userName == null) {
       return 0;
     }
     Set<String> kept = new LinkedHashSet<>();
     int clashes = 0;
-    if (attendee.getIdentityId() != actorId && attendee.getResponse() == EventAttendeeResponse.ACCEPTED
-        && isSingleMeeting(event)) {
-      for (Map<String, String> clash : clashesOf(event, attendee.getIdentityId())) {
-        clash.put("user", userName);
+    if (attendee.getResponse() == EventAttendeeResponse.ACCEPTED && isSingleMeeting(event)) {
+      for (Event other : clashingMeetings(event, attendee.getIdentityId())) {
+        Map<String, String> clash = clash(event, other);
         kept.add(clash.get("item"));
-        broadcast(clash);
-        clashes++;
+        if (attendee.getIdentityId() != actorId && isNewClash(other, formerStart, formerEnd)) {
+          clash.put("user", userName);
+          broadcast(clash);
+          clashes++;
+        }
       }
     }
     broadcast(sync(userName, eventKey(event), kept));
     return clashes;
+  }
+
+  /**
+   * @param other a meeting the moved one now overlaps
+   * @param formerStart the moved meeting's start before the move, null when
+   *          not a move
+   * @param formerEnd its end before the move, null when not a move
+   * @return true when the move made the clash: the other meeting did not
+   *         overlap the former dates
+   */
+  static boolean isNewClash(Event other, ZonedDateTime formerStart, ZonedDateTime formerEnd) {
+    return formerStart != null && formerEnd != null
+        && !(formerStart.isBefore(other.getEnd()) && other.getStart().isBefore(formerEnd));
   }
 
   /**
@@ -207,11 +248,11 @@ public class AgendaEventClashAlertService {
   }
 
   /**
-   * @param event a moved meeting the user accepted
+   * @param event a meeting the user accepted
    * @param identityId the user's identity
-   * @return one map per other meeting the user accepted that overlaps it
+   * @return the other meetings the user accepted that overlap it
    */
-  List<Map<String, String>> clashesOf(Event event, long identityId) {
+  List<Event> clashingMeetings(Event event, long identityId) {
     ScheduleConflicts conflicts;
     try {
       conflicts = conflictService.getScheduleConflicts(event.getStart(), event.getEnd(), identityId);
@@ -219,7 +260,10 @@ public class AgendaEventClashAlertService {
       LOG.debug("The clashes of meeting {} for identity {} can't be read", event.getId(), identityId, e);
       return List.of();
     }
-    List<Map<String, String>> clashes = new ArrayList<>();
+    List<Event> others = new ArrayList<>();
+    if (conflicts == null || conflicts.getConflicts() == null) {
+      return others;
+    }
     for (ScheduleConflict conflict : conflicts.getConflicts()) {
       conflict.getEvents()
               .stream()
@@ -227,9 +271,9 @@ public class AgendaEventClashAlertService {
               .map(ScheduleConflictEvent::getEvent)
               .filter(other -> !eventKey(other).equals(eventKey(event)))
               .filter(other -> overlaps(event, other))
-              .forEach(other -> clashes.add(clash(event, other)));
+              .forEach(others::add);
     }
-    return clashes;
+    return others;
   }
 
   /**

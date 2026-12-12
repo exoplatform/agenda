@@ -131,7 +131,7 @@ class AgendaEventClashAlertServiceTest {
 
     user(2L, "john");
 
-    assertEquals(1, service.eventChanged(20L, 2L));
+    assertEquals(1, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7)));
 
     List<Map<String, String>> broadcasts = broadcasts(3);
     Map<String, String> clash = broadcasts.get(0);
@@ -145,7 +145,6 @@ class AgendaEventClashAlertServiceTest {
     Map<String, String> sync = broadcasts.get(1);
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", "event:10|event:20"), sync);
     assertEquals(Map.of("user", "john", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(2));
-    verify(conflictService, never()).getScheduleConflicts(any(), any(), eq(2L));
   }
 
   /**
@@ -169,13 +168,41 @@ class AgendaEventClashAlertServiceTest {
     when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L)).thenReturn(new ScheduleConflicts(List.of(conflict),
                                                                                                                       false));
 
-    assertEquals(0, service.eventChanged(20L, 2L));
+    assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7)));
 
     List<Map<String, String>> broadcasts = broadcasts(2);
     assertEquals("", broadcasts.get(0).get("keep"));
     assertEquals("paul", broadcasts.get(1).get("user"));
     assertEquals("", broadcasts.get(1).get("keep"));
     verify(conflictService, never()).getScheduleConflicts(any(), any(), eq(3L));
+  }
+
+  /**
+   * A pair that already overlapped before the move, or a change that is not
+   * a move, alerts no one, but the list keeps the clash, so its alert, if
+   * any, stands (R1-1). Mutants: the former dates not compared, the kept
+   * clash left out of the list.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aClashThatAlreadyExistedAlertsNoOne() throws Exception {
+    Event moved = event(20L, START, START.plusHours(2), "Review");
+    Event overlapping = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L))
+                                                                                 .thenReturn(new ScheduleConflicts(List.of(conflict(moved,
+                                                                                                                                    overlapping)),
+                                                                                                                   false));
+
+    assertEquals(0, service.eventChanged(20L, 2L, START.plusMinutes(30), START.plusHours(2)));
+    assertEquals(0, service.eventChanged(20L, 2L, null, null));
+
+    for (Map<String, String> sync : broadcasts(2)) {
+      assertEquals("event:10|event:20", sync.get("keep"));
+    }
   }
 
   /**
@@ -193,7 +220,7 @@ class AgendaEventClashAlertServiceTest {
     when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
     user(1L, "mary");
 
-    assertEquals(0, service.eventChanged(20L, 2L));
+    assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7)));
 
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts(1).get(0));
     verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());

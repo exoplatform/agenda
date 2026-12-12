@@ -84,7 +84,11 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
           clashAlertService.eventDeleted(modification.getEventId(),
                                          event.getData() instanceof EventAttendeeList attendees ? attendees : null);
         } else if (modification.hasModifiedDate() || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED)) {
-          clashAlertService.eventChanged(modification.getEventId(), modification.getModifierId());
+          boolean moved = modification.hasModifiedDate();
+          clashAlertService.eventChanged(modification.getEventId(),
+                                         modification.getModifierId(),
+                                         moved ? modification.getFormerStart() : null,
+                                         moved ? modification.getFormerEnd() : null);
         }
       }
     } catch (RuntimeException e) {

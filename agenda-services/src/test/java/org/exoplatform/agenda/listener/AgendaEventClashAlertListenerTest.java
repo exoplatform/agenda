@@ -16,12 +16,16 @@
  */
 package org.exoplatform.agenda.listener;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -42,7 +46,9 @@ import org.exoplatform.agenda.service.AgendaEventClashAlertService;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.services.listener.Asynchronous;
 import org.exoplatform.services.listener.Event;
+import org.exoplatform.services.listener.ListenerService;
 
 /**
  * A meeting's new dates go to EVA's alerts (EXO-97365); any other change, or
@@ -51,11 +57,16 @@ import org.exoplatform.services.listener.Event;
 @ExtendWith(MockitoExtension.class)
 class AgendaEventClashAlertListenerTest {
 
+  private static final ZonedDateTime        FORMER_START = ZonedDateTime.of(2027, 3, 9, 10, 0, 0, 0, ZoneOffset.UTC);
+
   @Mock
   private AgendaEventClashAlertService      clashAlertService;
 
   @Mock
   private ExoContainer                      container;
+
+  @Mock
+  private ListenerService                   listenerService;
 
   @InjectMocks
   private AgendaEventClashAlertListener     listener;
@@ -84,12 +95,14 @@ class AgendaEventClashAlertListenerTest {
     AgendaEventModification title = new AgendaEventModification(20L, 1L, 2L);
     title.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, title, null));
-    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong());
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any());
 
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.START_DATE_UPDATED);
+    moved.setFormerStart(FORMER_START);
+    moved.setFormerEnd(FORMER_START.plusHours(1));
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, moved, null));
-    verify(clashAlertService).eventChanged(20L, 2L);
+    verify(clashAlertService).eventChanged(20L, 2L, FORMER_START, FORMER_START.plusHours(1));
   }
 
   /**
@@ -100,8 +113,11 @@ class AgendaEventClashAlertListenerTest {
   void aCancellationOrADeleteIsHandedOver() {
     AgendaEventModification cancelled = new AgendaEventModification(20L, 1L, 2L);
     cancelled.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
+    cancelled.setFormerStart(FORMER_START);
+    cancelled.setFormerEnd(FORMER_START.plusHours(1));
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, cancelled, null));
-    verify(clashAlertService).eventChanged(20L, 2L);
+    // a change of status is no move: no former dates are passed
+    verify(clashAlertService).eventChanged(20L, 2L, null, null);
 
     EventAttendeeList attendees = new EventAttendeeList(List.of());
     listener.onEvent(new Event<>(Utils.POST_DELETE_AGENDA_EVENT_EVENT, new AgendaEventModification(21L, 1L, 2L), attendees));
@@ -125,17 +141,31 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
+   * It listens, asynchronously, to the changes, answers and deletes of
+   * meetings (R1-4). Mutants: a registration or the annotation removed.
+   */
+  @Test
+  void itListensAsynchronouslyToChangesAnswersAndDeletes() {
+    listener.init();
+
+    verify(listenerService).addListener(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, listener);
+    verify(listenerService).addListener(Utils.POST_EVENT_RESPONSE_SAVED, listener);
+    verify(listenerService).addListener(Utils.POST_DELETE_AGENDA_EVENT_EVENT, listener);
+    assertTrue(AgendaEventClashAlertListener.class.isAnnotationPresent(Asynchronous.class));
+  }
+
+  /**
    * A failure is logged, never thrown back to the move.
    */
   @Test
   void aFailureStaysOutOfTheMove() {
-    doThrow(new IllegalStateException("down")).when(clashAlertService).eventChanged(anyLong(), anyLong());
+    doThrow(new IllegalStateException("down")).when(clashAlertService).eventChanged(anyLong(), anyLong(), any(), any());
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.END_DATE_UPDATED);
 
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, moved, null));
 
-    verify(clashAlertService).eventChanged(20L, 2L);
+    verify(clashAlertService).eventChanged(20L, 2L, null, null);
   }
 
 }

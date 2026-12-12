@@ -787,6 +787,8 @@ public class Utils {
   }
 
   public static void detectEventModifiedFields(Event newEvent, Event oldEvent, AgendaEventModification eventModification) {
+    eventModification.setFormerStart(oldEvent.getStart());
+    eventModification.setFormerEnd(oldEvent.getEnd());
     if (!StringUtils.equals(newEvent.getSummary(), oldEvent.getSummary())) {
       eventModification.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     }
