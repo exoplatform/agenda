@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -95,8 +96,8 @@ class AgendaEventClashAlertServiceTest {
   @BeforeEach
   void linkWithoutAPortal() {
     notificationUtils = mockStatic(NotificationUtils.class);
-    notificationUtils.when(() -> NotificationUtils.getEventURL(anyLong()))
-                     .thenAnswer(invocation -> "/agenda?eventId=" + invocation.getArgument(0));
+    notificationUtils.when(() -> NotificationUtils.getWebEventURL(any(), isNull()))
+                     .thenAnswer(invocation -> "/portal/dw/agenda?eventId=" + ((Event) invocation.getArgument(0)).getId());
   }
 
   /** Takes the stub away. */
@@ -142,7 +143,8 @@ class AgendaEventClashAlertServiceTest {
     assertEquals("Review", clash.get("title"));
     assertEquals("Budget", clash.get("otherTitle"));
     assertEquals(START.toInstant().toString(), clash.get("start"));
-    assertEquals("/agenda?eventId=10", clash.get("otherLink"));
+    assertEquals("/portal/dw/agenda?eventId=10", clash.get("otherLink"));
+    assertEquals("/portal/dw/agenda?eventId=20", clash.get("link"));
     Map<String, String> sync = broadcasts.get(1);
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", "event:10|event:20"), sync);
     assertEquals(Map.of("user", "john", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(2));
@@ -151,8 +153,10 @@ class AgendaEventClashAlertServiceTest {
   /**
    * A move by John started Mary's answer over: she had accepted the moved
    * meeting before it, and still accepts the other one, so the clash is hers,
-   * since the move, not she, took her answer back. Without her former answer
-   * she gets none. Mutant: the former answer not read.
+   * since the move, not she, took her answer back. A second move before she
+   * answers finds no former answer: she gets no new clash, and keeps the one
+   * that still stands. Mutants: the former answer not read; the clash of an
+   * attendee left to answer retired.
    *
    * @throws Exception never: the services declare it
    */
@@ -174,7 +178,8 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(1, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of(1L, 2L)));
 
     List<Map<String, String>> broadcasts = broadcasts(5);
-    assertEquals("", broadcasts.get(0).get("keep"));
+    assertEquals("mary", broadcasts.get(0).get("user"));
+    assertEquals("event:10|event:20", broadcasts.get(0).get("keep"));
     assertEquals("mary", broadcasts.get(2).get("user"));
     assertEquals("event:10|event:20", broadcasts.get(2).get("item"));
   }

@@ -198,7 +198,10 @@ public class AgendaEventClashAlertService {
    * @param formerEnd the end before the change, null when not a move
    * @param acceptedBefore whether the attendee had accepted the meeting before
    *          a move that started the answers over
-   * @return how many clashes were handed over for the attendee
+   * @return how many clashes were handed over for the attendee; an attendee
+   *         a move left to answer, who had not accepted before it, keeps the
+   *         clashes that still stand and gets no new one: a second move
+   *         before the answer finds the answer started over by the first
    */
   private int attendeeChanged(Event event,
                               EventAttendee attendee,
@@ -212,11 +215,13 @@ public class AgendaEventClashAlertService {
     }
     Set<String> kept = new LinkedHashSet<>();
     int clashes = 0;
-    if ((acceptedBefore || attendee.getResponse() == EventAttendeeResponse.ACCEPTED) && isSingleMeeting(event)) {
+    boolean accepts = acceptedBefore || attendee.getResponse() == EventAttendeeResponse.ACCEPTED;
+    boolean leftToAnswer = formerStart != null && attendee.getResponse() == EventAttendeeResponse.NEEDS_ACTION;
+    if ((accepts || leftToAnswer) && isSingleMeeting(event)) {
       for (Event other : clashingMeetings(event, attendee.getIdentityId())) {
         Map<String, String> clash = clash(event, other);
         kept.add(clash.get("item"));
-        if (attendee.getIdentityId() != actorId && isNewClash(other, formerStart, formerEnd)) {
+        if (accepts && attendee.getIdentityId() != actorId && isNewClash(other, formerStart, formerEnd)) {
           clash.put("user", userName);
           broadcast(clash);
           clashes++;
@@ -326,12 +331,23 @@ public class AgendaEventClashAlertService {
     clash.put("title", StringUtils.defaultString(event.getSummary()));
     clash.put("start", event.getStart().toInstant().toString());
     clash.put("end", event.getEnd().toInstant().toString());
-    clash.put("link", NotificationUtils.getEventURL(event.getId()));
+    clash.put("link", eventPath(event.getId()));
     clash.put("otherTitle", StringUtils.defaultString(other.getSummary()));
     clash.put("otherStart", other.getStart().toInstant().toString());
-    clash.put("otherLink", other.getId() > 0 ? NotificationUtils.getEventURL(other.getId())
-                                             : NotificationUtils.getEventURL(other.getParentId()));
+    clash.put("otherLink", eventPath(other.getId() > 0 ? other.getId() : other.getParentId()));
     return clash;
+  }
+
+  /**
+   * @param eventId a meeting
+   * @return its path on the site, with no domain: the alert's card opens it on
+   *         the host the user reached it by, and the mail and the digest make
+   *         it absolute
+   */
+  private static String eventPath(long eventId) {
+    Event event = new Event();
+    event.setId(eventId);
+    return NotificationUtils.getWebEventURL(event, null);
   }
 
   /**
