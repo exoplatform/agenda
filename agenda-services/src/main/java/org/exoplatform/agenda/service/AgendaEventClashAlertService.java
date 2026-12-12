@@ -50,10 +50,11 @@ import org.exoplatform.social.core.manager.IdentityManager;
  * time. Rules only, no model. The alerts belong to the AI add-on, which this
  * one does not depend on: each clash is handed over through the
  * {@value #CANDIDATE_EVENT} event as a plain map, then one map per attendee
- * lists the clashes of the moved meeting that still stand, so that EVA
- * retires the ones the move resolved. The user who moved it, who just saw
- * their own calendar, is not warned. A series and its dates are not read:
- * only a single meeting.
+ * lists the clashes of the meeting that still stand, so that EVA retires the
+ * ones a move, a cancellation, a decline or a delete resolved: EVA checks
+ * only that a clash is still to come before it sends it. The user who made
+ * the change, who just saw their own calendar, gets no new clash. A series
+ * and its dates are not read: only a single meeting.
  */
 @Service
 public class AgendaEventClashAlertService {
@@ -85,43 +86,111 @@ public class AgendaEventClashAlertService {
   private ListenerService               listenerService;
 
   /**
-   * Hands EVA the clashes a meeting's new dates make for its attendees.
+   * Hands EVA the clashes a meeting's change makes for its attendees, and to
+   * each of them the clashes of that meeting that still stand, which retires
+   * the others: a move, a cancellation, a meeting over. The user who changed
+   * it gets the list but no new clash.
    *
-   * @param eventId the meeting whose dates changed
-   * @param modifierId the identity of the user who changed them
+   * @param eventId the meeting that changed
+   * @param modifierId the identity of the user who changed it
    * @return how many clashes were handed over
    */
-  public int eventDatesChanged(long eventId, long modifierId) {
+  public int eventChanged(long eventId, long modifierId) {
     Event event = eventService.getEventById(eventId);
-    if (!isSingleMeeting(event)) {
+    if (event == null || isSeries(event)) {
       return 0;
     }
     int clashes = 0;
     for (EventAttendee attendee : userAttendees(eventId)) {
-      if (attendee.getIdentityId() == modifierId) {
-        continue;
-      }
-      String userName = userName(attendee.getIdentityId());
-      if (userName == null) {
-        continue;
-      }
-      Set<String> kept = new LinkedHashSet<>();
-      if (attendee.getResponse() == EventAttendeeResponse.ACCEPTED) {
-        for (Map<String, String> clash : clashesOf(event, attendee.getIdentityId())) {
-          clash.put("user", userName);
-          kept.add(clash.get("item"));
-          broadcast(clash);
-          clashes++;
-        }
-      }
-      Map<String, String> sync = new HashMap<>();
-      sync.put("user", userName);
-      sync.put("kind", KIND);
-      sync.put("scope", eventKey(event));
-      sync.put("keep", String.join(",", kept));
-      broadcast(sync);
+      clashes += attendeeChanged(event, attendee, modifierId);
     }
     return clashes;
+  }
+
+  /**
+   * Hands EVA the clashes of a meeting that still stand for an attendee who
+   * answered it: a decline retires them all. The attendee, who just saw
+   * their calendar, gets no new clash.
+   *
+   * @param eventId the meeting answered
+   * @param identityId the identity of the attendee who answered
+   */
+  public void attendeeAnswered(long eventId, long identityId) {
+    Event event = eventService.getEventById(eventId);
+    if (event == null || isSeries(event)) {
+      return;
+    }
+    userAttendees(eventId).stream()
+                          .filter(attendee -> attendee.getIdentityId() == identityId)
+                          .findFirst()
+                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId));
+  }
+
+  /**
+   * Retires every clash of a deleted meeting, for each of its attendees.
+   *
+   * @param eventId the deleted meeting
+   * @param attendees its attendees, read before the delete
+   */
+  public void eventDeleted(long eventId, EventAttendeeList attendees) {
+    if (attendees == null) {
+      return;
+    }
+    for (EventAttendee attendee : attendees.getEventAttendees()) {
+      String userName = userName(attendee.getIdentityId());
+      if (userName != null) {
+        broadcast(sync(userName, "event:" + eventId, Set.of()));
+      }
+    }
+  }
+
+  /**
+   * @param event a meeting that changed
+   * @param attendee one of its attendees
+   * @param actorId the identity of the user who made the change
+   * @return how many clashes were handed over for the attendee
+   */
+  private int attendeeChanged(Event event, EventAttendee attendee, long actorId) {
+    String userName = userName(attendee.getIdentityId());
+    if (userName == null) {
+      return 0;
+    }
+    Set<String> kept = new LinkedHashSet<>();
+    int clashes = 0;
+    if (attendee.getIdentityId() != actorId && attendee.getResponse() == EventAttendeeResponse.ACCEPTED
+        && isSingleMeeting(event)) {
+      for (Map<String, String> clash : clashesOf(event, attendee.getIdentityId())) {
+        clash.put("user", userName);
+        kept.add(clash.get("item"));
+        broadcast(clash);
+        clashes++;
+      }
+    }
+    broadcast(sync(userName, eventKey(event), kept));
+    return clashes;
+  }
+
+  /**
+   * @param userName a user
+   * @param scope the meeting's key
+   * @param kept the clashes of the meeting that still stand for the user
+   * @return the map that retires the user's other clashes of the meeting
+   */
+  private static Map<String, String> sync(String userName, String scope, Set<String> kept) {
+    Map<String, String> sync = new HashMap<>();
+    sync.put("user", userName);
+    sync.put("kind", KIND);
+    sync.put("scope", scope);
+    sync.put("keep", String.join(",", kept));
+    return sync;
+  }
+
+  /**
+   * @param event a meeting
+   * @return true for a series or one of its dates, which are not read
+   */
+  private static boolean isSeries(Event event) {
+    return event.getRecurrence() != null || event.getOccurrence() != null || event.getParentId() != 0;
   }
 
   /**
@@ -130,7 +199,7 @@ public class AgendaEventClashAlertService {
    *         not over yet and no longer than a quarter
    */
   static boolean isSingleMeeting(Event event) {
-    return event != null && event.getRecurrence() == null && event.getOccurrence() == null && event.getParentId() == 0
+    return event != null && !isSeries(event)
         && event.getStatus() != EventStatus.CANCELLED && event.getAvailability() != EventAvailability.FREE
         && event.getStart() != null && event.getEnd() != null && event.getStart().isBefore(event.getEnd())
         && event.getEnd().isAfter(ZonedDateTime.now(event.getEnd().getZone()))

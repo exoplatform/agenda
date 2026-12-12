@@ -108,8 +108,9 @@ class AgendaEventClashAlertServiceTest {
    * Mary accepted the moved meeting and another one an hour later, which
    * now overlaps it, and a third one back to back with it: one clash, named
    * by both meetings' ids in order, then her list keeping it. John, who
-   * moved it, hears nothing. Mutants: the mover warned, back to back counted
-   * a clash, the keep-list not sent.
+   * moved it, gets no clash, but his list, which retires his own. Mutants:
+   * the mover warned, the mover's list not sent, back to back counted a
+   * clash, the keep-list not sent.
    *
    * @throws Exception never: the services declare it
    */
@@ -128,9 +129,11 @@ class AgendaEventClashAlertServiceTest {
                                                                                                                                     backToBack)),
                                                                                                                    false));
 
-    assertEquals(1, service.eventDatesChanged(20L, 2L));
+    user(2L, "john");
 
-    List<Map<String, String>> broadcasts = broadcasts(2);
+    assertEquals(1, service.eventChanged(20L, 2L));
+
+    List<Map<String, String>> broadcasts = broadcasts(3);
     Map<String, String> clash = broadcasts.get(0);
     assertEquals("mary", clash.get("user"));
     assertEquals("MEETING_CLASH", clash.get("kind"));
@@ -141,6 +144,7 @@ class AgendaEventClashAlertServiceTest {
     assertEquals("/agenda?eventId=10", clash.get("otherLink"));
     Map<String, String> sync = broadcasts.get(1);
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", "event:10|event:20"), sync);
+    assertEquals(Map.of("user", "john", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(2));
     verify(conflictService, never()).getScheduleConflicts(any(), any(), eq(2L));
   }
 
@@ -165,13 +169,71 @@ class AgendaEventClashAlertServiceTest {
     when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L)).thenReturn(new ScheduleConflicts(List.of(conflict),
                                                                                                                       false));
 
-    assertEquals(0, service.eventDatesChanged(20L, 2L));
+    assertEquals(0, service.eventChanged(20L, 2L));
 
     List<Map<String, String>> broadcasts = broadcasts(2);
     assertEquals("", broadcasts.get(0).get("keep"));
     assertEquals("paul", broadcasts.get(1).get("user"));
     assertEquals("", broadcasts.get(1).get("keep"));
     verify(conflictService, never()).getScheduleConflicts(any(), any(), eq(3L));
+  }
+
+  /**
+   * A cancelled meeting hands over no clash but every attendee's empty list,
+   * which retires its clashes. Mutant: the list sent only for a meeting
+   * that qualifies.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aCancelledMeetingRetiresItsClashes() throws Exception {
+    Event cancelled = event(20L, START, START.plusHours(2), "Review");
+    cancelled.setStatus(EventStatus.CANCELLED);
+    when(eventService.getEventById(20L)).thenReturn(cancelled);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+
+    assertEquals(0, service.eventChanged(20L, 2L));
+
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts(1).get(0));
+    verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());
+  }
+
+  /**
+   * An attendee who answers gets the list of that meeting alone, and no new
+   * clash; the other attendees get nothing. Mutant: the other attendees
+   * read.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void anAnswerSyncsOnlyItsAttendee() throws Exception {
+    Event meeting = event(10L, START, START.plusHours(2), "Budget");
+    when(eventService.getEventById(10L)).thenReturn(meeting);
+    when(attendeeService.getEventAttendees(10L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.DECLINED),
+                                                                                         attendee(3L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+
+    service.attendeeAnswered(10L, 1L);
+
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:10", "keep", ""), broadcasts(1).get(0));
+    verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());
+  }
+
+  /**
+   * A deleted meeting retires its clashes for each attendee read before the
+   * delete; a space's row retires nothing.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aDeletedMeetingRetiresItsClashes() throws Exception {
+    user(1L, "mary");
+
+    service.eventDeleted(20L, new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED),
+                                                            attendee(9L, EventAttendeeResponse.ACCEPTED))));
+
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts(1).get(0));
   }
 
   /**

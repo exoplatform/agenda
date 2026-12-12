@@ -19,7 +19,10 @@ package org.exoplatform.agenda.listener;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import org.exoplatform.agenda.model.AgendaEventModification;
+import org.exoplatform.agenda.model.EventAttendee;
+import org.exoplatform.agenda.model.EventAttendeeList;
 import org.exoplatform.agenda.service.AgendaEventClashAlertService;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.services.listener.Asynchronous;
@@ -34,14 +37,15 @@ import io.meeds.common.ContainerTransactional;
 import jakarta.annotation.PostConstruct;
 
 /**
- * Hands EVA's alerts (EXO-97365) the clashes a meeting's new dates make.
- * Glue only: on a change of a meeting's dates, it calls
- * {@link AgendaEventClashAlertService}, asynchronously, so the move never
+ * Hands EVA's alerts (EXO-97365) the clashes a meeting's change makes, and
+ * retires the ones it resolves. Glue only: on a meeting's new dates or
+ * status, an attendee's answer or a meeting's delete, it calls
+ * {@link AgendaEventClashAlertService}, asynchronously, so the change never
  * waits, and never fails it.
  */
 @Component
 @Asynchronous
-public class AgendaEventClashAlertListener extends Listener<AgendaEventModification, Object> {
+public class AgendaEventClashAlertListener extends Listener<Object, Object> {
 
   private static final Log             LOG = ExoLogger.getLogger(AgendaEventClashAlertListener.class);
 
@@ -52,27 +56,39 @@ public class AgendaEventClashAlertListener extends Listener<AgendaEventModificat
   private ListenerService              listenerService;
 
   /**
-   * Listens to the changes of meetings.
+   * Listens to the changes, answers and deletes of meetings.
    */
   @PostConstruct
   public void init() {
     listenerService.addListener(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, this);
+    listenerService.addListener(Utils.POST_EVENT_RESPONSE_SAVED, this);
+    listenerService.addListener(Utils.POST_DELETE_AGENDA_EVENT_EVENT, this);
   }
 
   /**
-   * @param event a change of a meeting, whose source is what changed
+   * @param event a change of a meeting, whose source is what changed; an
+   *          answer, whose data is the attendee's row; or a delete, whose
+   *          data is the attendees read before it
    */
   @Override
   @ContainerTransactional
-  public void onEvent(Event<AgendaEventModification, Object> event) {
-    AgendaEventModification modification = event.getSource();
-    if (modification == null || !modification.hasModifiedDate()) {
-      return;
-    }
+  public void onEvent(Event<Object, Object> event) {
     try {
-      clashAlertService.eventDatesChanged(modification.getEventId(), modification.getModifierId());
+      if (Utils.POST_EVENT_RESPONSE_SAVED.equals(event.getEventName())) {
+        if (event.getData() instanceof EventAttendee attendee
+            && (!(event.getSource() instanceof EventAttendee old) || old.getResponse() != attendee.getResponse())) {
+          clashAlertService.attendeeAnswered(attendee.getEventId(), attendee.getIdentityId());
+        }
+      } else if (event.getSource() instanceof AgendaEventModification modification) {
+        if (Utils.POST_DELETE_AGENDA_EVENT_EVENT.equals(event.getEventName())) {
+          clashAlertService.eventDeleted(modification.getEventId(),
+                                         event.getData() instanceof EventAttendeeList attendees ? attendees : null);
+        } else if (modification.hasModifiedDate() || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED)) {
+          clashAlertService.eventChanged(modification.getEventId(), modification.getModifierId());
+        }
+      }
     } catch (RuntimeException e) {
-      LOG.warn("The clashes of the meeting {} couldn't be handed to EVA's alerts", modification.getEventId(), e);
+      LOG.warn("A meeting's clashes couldn't be handed to EVA's alerts on {}", event.getEventName(), e);
     }
   }
 
