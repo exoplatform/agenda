@@ -35,7 +35,6 @@ import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 
-import groovy.text.GStringTemplateEngine;
 import groovy.text.Template;
 
 /**
@@ -53,9 +52,9 @@ public class CalendarEditedTemplateBuilder extends AbstractTemplateBuilder {
 
   private final ExoContainer     container;
 
-  private final PluginKey        key;
-
   private final boolean          pushNotification;
+
+  private final CompiledTemplate compiledTemplate;
 
   /**
    * Builds the builder.
@@ -72,32 +71,21 @@ public class CalendarEditedTemplateBuilder extends AbstractTemplateBuilder {
                                        boolean pushNotification) {
     this.templateProvider = templateProvider;
     this.container = container;
-    this.key = key;
     this.pushNotification = pushNotification;
+    this.compiledTemplate = new CompiledTemplate(templateProvider, key);
   }
 
   /**
-   * {@inheritDoc}
+   * Gives the Groovy template of this plugin, compiled by the first call that
+   * can read it and shared by every notification this builder renders from
+   * then on. Falls back to an empty template, not kept, rather than failing the
+   * notification when it cannot be read.
+   *
+   * @return the compiled template, or null when even an empty one fails
    */
   @Override
   public Template getTemplateEngine() {
-    String templatePath = null;
-    try {
-      templatePath = templateProvider.getTemplateFilePathConfigs().get(key);
-      String template = TemplateUtils.loadGroovyTemplate(templatePath);
-      if (StringUtils.isBlank(template)) {
-        throw new IllegalStateException("Template with path " + templatePath + " wasn't found");
-      }
-      return new GStringTemplateEngine().createTemplate(template);
-    } catch (Exception e) {
-      LOG.warn("Error while compiling template {}", templatePath, e);
-      try {
-        return new GStringTemplateEngine().createTemplate("");
-      } catch (Exception e1) {
-        LOG.warn("Error while creating empty template", e1);
-        return null;
-      }
-    }
+    return compiledTemplate.get();
   }
 
   /**
