@@ -27,10 +27,10 @@
   </scm>
   <properties>
     <!-- 3rd party libraries versions -->
-    <org.exoplatform.commons-exo.version>7.3.x-SNAPSHOT</org.exoplatform.commons-exo.version>
+    <org.exoplatform.commons-exo.version>7.3.0-20261217</org.exoplatform.commons-exo.version>
     <io.meeds.mcp-server.version>7.3.x-SNAPSHOT</io.meeds.mcp-server.version>
     <!-- The EventCalendarRights SPI of the web conferencing add-on that agenda implements (EXO-91690); provided, never shipped -->
-    <addon.exo.web-conferencing.version>7.3.x-SNAPSHOT</addon.exo.web-conferencing.version>
+    <addon.exo.web-conferencing.version>7.3.0-20261217</addon.exo.web-conferencing.version>
 
     <!-- ical4j dependencies -->
     <org.mnode.ical4j.version>3.2.19</org.mnode.ical4j.version>
