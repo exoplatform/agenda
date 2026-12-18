@@ -43,8 +43,8 @@
       </template>
       <template slot="content">
         <div v-if="calendar" class="pa-4">
-          <p class="font-weight-bold mb-2 agenda-calendar-share-name">{{ calendarName }}</p>
-          <p class="text-light-color">{{ $t('agenda.calendarShare.explanation') }}</p>
+          <p class="text-body font-weight-bold mb-4 agenda-calendar-share-name">{{ calendarName }}</p>
+          <p class="text-body mb-4">{{ $t('agenda.calendarShare.explanation') }}</p>
           <!--
             The suggester answers users only: a share names a colleague, never
             a space or a group in this version, and the owner is left out by
@@ -63,7 +63,7 @@
             dense />
           <p
             v-if="error"
-            class="error--text caption agenda-calendar-share-error">
+            class="text-subtitle-font-size error--text agenda-calendar-share-error">
             {{ error }}
           </p>
           <div
@@ -107,7 +107,7 @@
                       {{ share.displayName || share.username }}
                       <span
                         v-if="share.disabled"
-                        class="text-light-color caption ms-1 agenda-calendar-sharee-disabled">
+                        class="text-subtitle ms-1 agenda-calendar-sharee-disabled">
                         {{ $t('agenda.calendarShare.disabledSharee') }}
                       </span>
                     </v-list-item-title>
@@ -130,19 +130,27 @@
                             :disabled="busy"
                             :aria-label="$t('agenda.calendarShare.accessOf', {0: share.displayName || share.username})"
                             type="button"
-                            class="agenda-calendar-share-access text-light-color caption"
+                            class="agenda-calendar-share-access text-subtitle"
                             v-on="on">
                             {{ accessLabel(share) }}
                             <v-icon size="10" class="ms-1">fas fa-caret-down</v-icon>
                           </button>
                         </template>
-                        <v-list dense>
+                        <v-list dense class="pa-0">
                           <v-list-item
                             v-for="level in accessLevels"
                             :key="level"
                             :class="`agenda-calendar-share-access-${level.toLowerCase()}`"
                             @click="changeLevel(share, level)">
+                            <v-list-item-icon class="me-3 justify-center">
+                              <v-icon size="16" class="icon-default-color">{{ levelIcon(level) }}</v-icon>
+                            </v-list-item-icon>
                             <v-list-item-title>{{ levelLabel(level) }}</v-list-item-title>
+                            <v-list-item-icon
+                              v-if="levelOf(share) === level"
+                              class="ms-3 justify-center agenda-calendar-share-access-current">
+                              <v-icon size="16" class="icon-default-color">fas fa-check</v-icon>
+                            </v-list-item-icon>
                           </v-list-item>
                         </v-list>
                       </v-menu>
@@ -151,13 +159,13 @@
                   <v-list-item-action class="d-flex flex-row align-center my-0">
                     <v-btn
                       :disabled="busy"
-                      :title="$t('agenda.calendarShare.unshare')"
+                      :title="$t('agenda.calendarShare.removeSharing')"
                       :aria-label="$t('agenda.calendarShare.unshareOf', {0: share.displayName || share.username})"
                       class="agenda-calendar-share-unshare"
                       icon
                       small
                       @click="confirmUnshare(share)">
-                      <v-icon size="16">fas fa-times</v-icon>
+                      <v-icon size="16" class="error-color">fas fa-times</v-icon>
                     </v-btn>
                   </v-list-item-action>
                 </v-list-item>
@@ -183,7 +191,7 @@
                       {{ externalName(external) }}
                       <span
                         v-if="external.email && external.email !== externalName(external)"
-                        class="text-light-color caption ms-1 agenda-calendar-external-email">
+                        class="text-subtitle ms-1 agenda-calendar-external-email">
                         {{ external.email }}
                       </span>
                     </v-list-item-title>
@@ -191,7 +199,7 @@
                       <span class="me-2 agenda-calendar-share-access">
                         {{ external.readOnly === false ? $t('agenda.calendarShare.access.edit') : $t('agenda.calendarShare.access.view') }}
                       </span>
-                      <span class="text-light-color caption">
+                      <span class="text-subtitle">
                         {{ $t('agenda.calendarShare.onServer', {0: channelLabel(external.channelId)}) }}
                       </span>
                     </v-list-item-subtitle>
@@ -214,17 +222,6 @@
               </v-list>
             </template>
           </template>
-        </div>
-      </template>
-      <template slot="footer">
-        <div class="d-flex">
-          <v-spacer />
-          <v-btn
-            :disabled="busy"
-            class="btn agenda-calendar-share-close"
-            @click="close">
-            {{ $t('agenda.button.close') }}
-          </v-btn>
         </div>
       </template>
     </exo-drawer>
@@ -426,14 +423,6 @@ export default {
       return this.load();
     },
     /**
-     * Closes the drawer.
-     *
-     * @returns {void}
-     */
-    close() {
-      this.$refs.calendarShareDrawer.close();
-    },
-    /**
      * Forgets the calendar once the drawer is closed.
      *
      * @returns {void}
@@ -505,6 +494,13 @@ export default {
      */
     levelLabel(level) {
       return level === 'EDIT' ? this.$t('agenda.calendarShare.access.edit') : this.$t('agenda.calendarShare.access.view');
+    },
+    /**
+     * @param {String} level the level name
+     * @returns {String} the icon of that level in the menu
+     */
+    levelIcon(level) {
+      return level === 'EDIT' ? 'fas fa-edit' : 'fas fa-eye';
     },
     /**
      * @param {Object} share the share

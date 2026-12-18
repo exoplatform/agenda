@@ -21,7 +21,9 @@
       jump the main view to any day without leaving the current view type.
       no-title drops the coloured band Vuetify shows above the grid, and
       full-width makes the picker take the 220px column instead of its own
-      290px default, which would overflow the panel.
+      290px default, which would overflow the panel. px-4 puts the month row
+      and the grid 16px from the column's edge, like the toggle button, the
+      section titles and the calendar checkboxes.
     -->
     <v-date-picker
       v-model="pickerValue"
@@ -29,14 +31,14 @@
       :first-day-of-week="firstDayOfWeek"
       :locale="language"
       color="primary"
-      class="agenda-left-panel-mini-calendar"
+      class="agenda-left-panel-mini-calendar date-picker-subtitle px-4"
       no-title
       flat
       full-width
       @input="displayDate" />
-    <!-- Every section carries the same mb-5, one rule for all of them: the
-         vertical rhythm between sections stays identical whichever sections
-         render, and a future section only has to repeat the same class -->
+    <!-- Every section carries the same mt-4, the 16px the platform puts above
+         a side list's title: the vertical rhythm stays identical whichever
+         sections render, and a future section only has to repeat the class -->
     <!--
       The user's own agenda calendars: the default one plus any calendar the
       user created to organize personal events. Visibility, rename, creation
@@ -44,8 +46,8 @@
       managed. This is distinct from the per-provider sections below, which
       list calendars living in a remote account.
     -->
-    <section class="agenda-left-panel-section d-flex flex-column mb-5">
-      <div class="agenda-left-panel-title text-sub-title">
+    <section class="agenda-left-panel-section d-flex flex-column mt-4">
+      <div class="agenda-left-panel-title text-subtitle px-4 pb-1">
         <span class="flex-grow-1">{{ $t('agenda.leftPanel.personalCalendars') }}</span>
         <!--
           Connecting an account lives here, beside adding a calendar: both add
@@ -93,15 +95,21 @@
           </template>
           <v-list dense class="pa-0">
             <v-list-item class="agenda-left-panel-add-calendar" @click="openPersonalCalendarDrawer">
+              <v-list-item-icon class="me-3 justify-center">
+                <v-icon size="16" class="icon-default-color">fas fa-calendar-plus</v-icon>
+              </v-list-item-icon>
               <v-list-item-title>{{ $t('agenda.calendar.addCalendar') }}</v-list-item-title>
             </v-list-item>
             <v-list-item class="agenda-left-panel-subscribe" @click="openSubscriptionDrawer">
+              <v-list-item-icon class="me-3 justify-center">
+                <v-icon size="16" class="icon-default-color">fas fa-rss</v-icon>
+              </v-list-item-icon>
               <v-list-item-title>{{ $t('agenda.calendarSubscription.add') }}</v-list-item-title>
             </v-list-item>
           </v-list>
         </v-menu>
       </div>
-      <agenda-personal-calendar-list class="agenda-left-panel-calendars" />
+      <agenda-personal-calendar-list class="agenda-left-panel-calendars specific-scrollbar" />
     </section>
     <!--
       One section per connected remote provider that lists calendars (Google,
@@ -142,8 +150,8 @@
       Collapsing clears the keyword: a filter that keeps working out of sight
       would leave a list that looks complete and is not.
     -->
-    <section class="agenda-left-panel-section d-flex flex-column mb-5">
-      <div class="agenda-left-panel-title text-sub-title">
+    <section class="agenda-left-panel-section d-flex flex-column mt-4">
+      <div class="agenda-left-panel-title text-subtitle px-4 pb-1">
         <template v-if="!spaceFilterExpanded">
           <span class="flex-grow-1">{{ $t('agenda.leftPanel.spaces') }}</span>
           <v-btn
@@ -183,7 +191,7 @@
         ref="calendarList"
         :value="selectedOwnerIds"
         :keyword="spaceQuery"
-        class="agenda-left-panel-calendars"
+        class="agenda-left-panel-calendars specific-scrollbar"
         compact
         @input="changeSelection" />
     </section>

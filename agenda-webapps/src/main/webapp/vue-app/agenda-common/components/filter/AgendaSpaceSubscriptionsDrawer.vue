@@ -32,83 +32,95 @@
       {{ $t('agenda.calendarSubscription.spaceDrawerTitle') }}
     </template>
     <template slot="content">
-      <div class="mx-4 mt-4">
-        <p class="text-light-color agenda-space-subscriptions-explanation">
+      <div class="d-flex flex-column fill-height border-box-sizing px-4 pt-4">
+        <p class="text-body mb-4 agenda-space-subscriptions-explanation">
           {{ $t('agenda.calendarSubscription.spaceExplanation', {0: spaceName}) }}
         </p>
-        <v-btn
-          class="btn btn-primary mb-4 agenda-space-subscriptions-add"
-          @click="add">
-          <v-icon size="14" class="me-2">fas fa-plus</v-icon>
-          {{ $t('agenda.calendarSubscription.add') }}
-        </v-btn>
-        <p
-          v-if="loaded && !subscriptions.length"
-          class="text-light-color agenda-space-subscriptions-empty">
-          {{ $t('agenda.calendarSubscription.spaceEmpty') }}
-        </p>
-        <p
-          v-if="loadError"
-          class="error--text agenda-space-subscriptions-load-error"
-          role="alert">
-          {{ $t(loadError) }}
-        </p>
-        <v-list class="pa-0" dense>
-          <v-list-item
-            v-for="subscription in subscriptions"
-            :key="subscription.id"
-            class="px-0 agenda-space-subscription">
-            <v-list-item-content class="py-2">
-              <v-list-item-title :title="subscription.name" class="agenda-space-subscription-name">
-                <v-icon size="14" class="text-light-color me-2">fas fa-rss</v-icon>
-                {{ subscription.name }}
-              </v-list-item-title>
-              <v-list-item-subtitle class="agenda-space-subscription-added">
-                {{ addedLabel(subscription) }}
-              </v-list-item-subtitle>
-              <v-list-item-subtitle class="agenda-space-subscription-refreshed">
-                {{ refreshedLabel(subscription) }}
-              </v-list-item-subtitle>
-              <div
-                v-if="subscription.lastError"
-                class="warning--text text-wrap mt-1 agenda-space-subscription-warning"
-                role="alert">
-                <v-icon size="12" class="warning--text me-1">fas fa-exclamation-triangle</v-icon>
-                {{ warningLabel(subscription) }}
-              </div>
-            </v-list-item-content>
-            <v-list-item-action class="my-0 ms-2 agenda-calendar-actions">
-              <v-menu
-                :value="isRowMenuOpen(subscription.id)"
-                content-class="agendaCalendarRowMenu"
-                offset-y
-                left
-                @input="toggleRowMenu(subscription.id, $event)">
-                <template #activator="{ on, attrs }">
-                  <v-btn
-                    v-bind="attrs"
-                    :title="$t('agenda.calendar.actions')"
-                    icon
-                    x-small
-                    v-on="on">
-                    <v-icon size="14">fa-ellipsis-v</v-icon>
-                  </v-btn>
-                </template>
-                <v-list dense class="pa-0">
-                  <v-list-item
-                    :disabled="refreshingIds.includes(subscription.id)"
-                    class="agenda-space-subscription-refresh"
-                    @click="refresh(subscription)">
-                    <v-list-item-title>{{ $t('agenda.calendarSubscription.refresh') }}</v-list-item-title>
-                  </v-list-item>
-                  <v-list-item class="agenda-space-subscription-remove" @click="confirmRemove(subscription)">
-                    <v-list-item-title class="error--text">{{ $t('agenda.calendarSubscription.remove') }}</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
-            </v-list-item-action>
-          </v-list-item>
-        </v-list>
+        <div
+          v-if="loaded"
+          :class="empty && 'align-center justify-center'"
+          class="d-flex flex-column flex-grow-1">
+          <p
+            v-if="empty"
+            class="text-subtitle mb-4 agenda-space-subscriptions-empty">
+            {{ $t('agenda.calendarSubscription.spaceEmpty') }}
+          </p>
+          <v-btn
+            :class="!empty && 'align-self-start mb-4'"
+            class="btn btn-primary agenda-space-subscriptions-add"
+            @click="add">
+            <v-icon size="14" class="me-2">fas fa-plus</v-icon>
+            {{ $t('agenda.calendarSubscription.add') }}
+          </v-btn>
+          <p
+            v-if="loadError"
+            class="error--text agenda-space-subscriptions-load-error"
+            role="alert">
+            {{ $t(loadError) }}
+          </p>
+          <v-list class="pa-0" dense>
+            <v-list-item
+              v-for="subscription in subscriptions"
+              :key="subscription.id"
+              class="px-0 agenda-space-subscription">
+              <v-list-item-content class="py-2">
+                <v-list-item-title :title="subscription.name" class="agenda-space-subscription-name">
+                  <v-icon size="14" class="text-light-color me-2">fas fa-rss</v-icon>
+                  {{ subscription.name }}
+                </v-list-item-title>
+                <v-list-item-subtitle class="agenda-space-subscription-added">
+                  {{ addedLabel(subscription) }}
+                </v-list-item-subtitle>
+                <v-list-item-subtitle class="agenda-space-subscription-refreshed">
+                  {{ refreshedLabel(subscription) }}
+                </v-list-item-subtitle>
+                <div
+                  v-if="subscription.lastError"
+                  class="warning--text text-wrap mt-1 agenda-space-subscription-warning"
+                  role="alert">
+                  <v-icon size="12" class="warning--text me-1">fas fa-exclamation-triangle</v-icon>
+                  {{ warningLabel(subscription) }}
+                </div>
+              </v-list-item-content>
+              <v-list-item-action class="align-self-start mt-1 mb-0 ms-2 agenda-calendar-actions">
+                <v-menu
+                  :value="isRowMenuOpen(subscription.id)"
+                  content-class="agendaCalendarRowMenu"
+                  offset-y
+                  left
+                  @input="toggleRowMenu(subscription.id, $event)">
+                  <template #activator="{ on, attrs }">
+                    <v-btn
+                      v-bind="attrs"
+                      :title="$t('agenda.calendar.actions')"
+                      icon
+                      small
+                      v-on="on">
+                      <v-icon size="16">fa-ellipsis-v</v-icon>
+                    </v-btn>
+                  </template>
+                  <v-list dense class="pa-0">
+                    <v-list-item
+                      :disabled="refreshingIds.includes(subscription.id)"
+                      class="agenda-space-subscription-refresh"
+                      @click="refresh(subscription)">
+                      <v-list-item-icon class="me-3 justify-center">
+                        <v-icon size="16" class="icon-default-color">fas fa-sync-alt</v-icon>
+                      </v-list-item-icon>
+                      <v-list-item-title>{{ $t('agenda.calendarSubscription.refresh') }}</v-list-item-title>
+                    </v-list-item>
+                    <v-list-item class="agenda-space-subscription-remove" @click="confirmRemove(subscription)">
+                      <v-list-item-icon class="me-3 justify-center">
+                        <v-icon size="16" class="error-color">fas fa-unlink</v-icon>
+                      </v-list-item-icon>
+                      <v-list-item-title class="error--text">{{ $t('agenda.calendarSubscription.remove') }}</v-list-item-title>
+                    </v-list-item>
+                  </v-list>
+                </v-menu>
+              </v-list-item-action>
+            </v-list-item>
+          </v-list>
+        </div>
       </div>
       <exo-confirm-dialog
         ref="removeConfirmDialog"
@@ -138,6 +150,13 @@ export default {
     toRemove: null,
   }),
   computed: {
+    /**
+     * @returns {Boolean} true once listed with nothing subscribed and no refusal:
+     *          the empty state is then centred in the drawer's remaining height
+     */
+    empty() {
+      return this.loaded && !this.subscriptions.length && !this.loadError;
+    },
     /**
      * @returns {String} the confirmation sentence of a removal
      */
