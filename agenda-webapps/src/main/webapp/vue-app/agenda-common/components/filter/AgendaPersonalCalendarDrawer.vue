@@ -89,6 +89,7 @@
           {{ $t('agenda.button.cancel') }}
         </v-btn>
         <v-btn
+          id="agendaPersonalCalendarSave"
           :disabled="!canSave"
           :loading="saving"
           class="btn btn-primary"
