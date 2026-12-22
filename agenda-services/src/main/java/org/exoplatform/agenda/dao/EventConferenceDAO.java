@@ -16,6 +16,7 @@
 */
 package org.exoplatform.agenda.dao;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
@@ -81,6 +82,20 @@ public class EventConferenceDAO extends GenericDAOJPAImpl<EventConferenceEntity,
     query.setMaxResults(limit);
     List<Object[]> resultList = query.getResultList();
     return resultList == null ? Collections.emptyList() : resultList;
+  }
+
+  /**
+   * Reads the conferences of several events in one statement.
+   *
+   * @param eventIds event identifiers, not empty
+   * @return the conferences of these events, by id
+   */
+  public List<EventConferenceEntity> getEventConferencesByEventIds(Collection<Long> eventIds) {
+    TypedQuery<EventConferenceEntity> query =
+                                            getEntityManager().createQuery("SELECT a FROM AgendaEventConference a WHERE a.event.id IN (:eventIds) ORDER BY a.id",
+                                                                           EventConferenceEntity.class);
+    query.setParameter("eventIds", eventIds);
+    return query.getResultList();
   }
 
 }

@@ -561,9 +561,9 @@ public class RestUtils {
 
       long userIdentityId = RestUtils.getCurrentUserIdentityId(identityManager);
       if (expandProperties.contains("all") || expandProperties.contains("attendees")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, 0);
+        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, 0, Collections.emptyMap());
       } else if (expandProperties.contains("response")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, userIdentityId);
+        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, userIdentityId, Collections.emptyMap());
       }
       if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
         fillConferences(agendaEventConferenceService, eventEntity);
@@ -627,9 +627,9 @@ public class RestUtils {
 
       long userIdentityId = RestUtils.getCurrentUserIdentityId(identityManager);
       if (expandProperties.contains("all") || expandProperties.contains("attendees")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, 0);
+        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, 0, Collections.emptyMap());
       } else if (expandProperties.contains("response")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, userIdentityId);
+        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, userIdentityId, Collections.emptyMap());
       }
       if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
         fillConferences(agendaEventConferenceService, eventSearchResultEntity);
@@ -651,12 +651,27 @@ public class RestUtils {
     }
   }
 
+  /**
+   * Fills the attendees of an event entity, from the rows already read for the
+   * page when they hold the event.
+   *
+   * @param identityManager identity manager
+   * @param agendaEventAttendeeService attendee service, asked for an event the
+   *          read rows don't hold
+   * @param eventEntity the entity to fill
+   * @param occurrenceId date of the occurrence shown, <code>null</code> when
+   *          the event is not one
+   * @param attendeesByParentEventId attendees of the series already filled
+   * @param userIdentityId the only attendee to show, 0 for all of them
+   * @param readAttendees attendees already read, keyed by event identifier
+   */
   public static void fillAttendees(IdentityManager identityManager,
                                    AgendaEventAttendeeService agendaEventAttendeeService,
                                    EventEntity eventEntity,
                                    ZonedDateTime occurrenceId,
                                    Map<Long, EventAttendeeList> attendeesByParentEventId,
-                                   long userIdentityId) {
+                                   long userIdentityId,
+                                   Map<Long, EventAttendeeList> readAttendees) {
     if (eventEntity.isMasked()) {
       // A masked event (EXO-90357) shows its time and nothing else: none of
       // what the fills read again by identifier reaches the reader
@@ -677,7 +692,8 @@ public class RestUtils {
                                                           agendaEventAttendeeService,
                                                           eventEntity,
                                                           occurrenceId,
-                                                          userIdentityId);
+                                                          userIdentityId,
+                                                          readAttendees);
       if (eventEntity.getRecurrence() != null) {
         attendeesByParentEventId.put(eventId, eventAttendeeList);
       }
@@ -688,14 +704,18 @@ public class RestUtils {
                                                  AgendaEventAttendeeService agendaEventAttendeeService,
                                                  EventEntity eventEntity,
                                                  ZonedDateTime occurrenceId,
-                                                 long userIdentityId) {
+                                                 long userIdentityId,
+                                                 Map<Long, EventAttendeeList> readAttendees) {
     if (eventEntity.isMasked()) {
       return EventAttendeeList.EMPTY_ATTENDEE_LIST;
     }
     boolean computedOccurrence = isComputedOccurrence(eventEntity);
     long eventId = computedOccurrence ? eventEntity.getParent().getId()
                                       : eventEntity.getId();
-    EventAttendeeList eventAttendeeList = agendaEventAttendeeService.getEventAttendees(eventId);
+    EventAttendeeList eventAttendeeList = readAttendees.get(eventId);
+    if (eventAttendeeList == null) {
+      eventAttendeeList = agendaEventAttendeeService.getEventAttendees(eventId);
+    }
     // A series read with no date shows each attendee once, with the answer
     // valid at the date its answers are read at, not a row per range
     boolean seriesAsAWhole = occurrenceId == null && !computedOccurrence && eventEntity.getRecurrence() != null;

@@ -1,6 +1,8 @@
 package org.exoplatform.agenda.service;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.exoplatform.agenda.constant.AgendaEventModificationType;
@@ -28,5 +30,14 @@ public interface AgendaEventConferenceService {
    */
   Set<AgendaEventModificationType> saveEventConferences(long eventId, List<EventConference> conferences);
 
+  /**
+   * Retrieves the conferences of several events at once. No access is checked:
+   * the caller has decided which events its user may read.
+   *
+   * @param eventIds event identifiers
+   * @return one entry per requested event, as
+   *         {@link #getEventConferences(long)} returns it
+   */
+  public Map<Long, List<EventConference>> getEventConferencesByEventIds(Collection<Long> eventIds);
 
 }

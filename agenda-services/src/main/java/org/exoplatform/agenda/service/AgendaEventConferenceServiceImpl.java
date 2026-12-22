@@ -1,6 +1,8 @@
 package org.exoplatform.agenda.service;
 
 import java.util.*;
+import java.util.Collection;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -92,6 +94,19 @@ public class AgendaEventConferenceServiceImpl implements AgendaEventConferenceSe
                             .stream()
                             .filter(conference -> !Utils.isScriptUrl(conference.getUrl()))
                             .collect(Collectors.toList());
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public Map<Long, List<EventConference>> getEventConferencesByEventIds(Collection<Long> eventIds) {
+    Map<Long, List<EventConference>> conferences = conferenceStorage.getEventConferencesByEventIds(eventIds);
+    // the same links are withheld as on a read of one event
+    conferences.replaceAll((eventId, list) -> list.stream()
+                                                  .filter(conference -> !Utils.isScriptUrl(conference.getUrl()))
+                                                  .collect(Collectors.toList()));
+    return conferences;
   }
 
 }

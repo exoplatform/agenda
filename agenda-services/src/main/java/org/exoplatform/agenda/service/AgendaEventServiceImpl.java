@@ -19,6 +19,7 @@ package org.exoplatform.agenda.service;
 import java.time.*;
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.function.LongPredicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -3140,6 +3141,17 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   public List<Event> getEvents(EventFilter eventFilter,
                                ZoneId userTimeZone,
                                long userIdentityId) throws IllegalAccessException {
+    return getEvents(eventFilter, userTimeZone, userIdentityId, new HashMap<>());
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public List<Event> getEvents(EventFilter eventFilter,
+                               ZoneId userTimeZone,
+                               long userIdentityId,
+                               Map<Long, EventAttendeeList> attendeesByEventId) throws IllegalAccessException {
     if (eventFilter == null) {
       throw new IllegalArgumentException("eventFilter is mandatory");
     }
@@ -3239,7 +3251,16 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     requestEventFilter.setStart(startMinusADay);
     requestEventFilter.setEnd(endPlusADay);
     List<Long> eventIds = this.agendaEventStorage.getEventIds(requestEventFilter);
-    return computeEventsProperties(eventIds, start, end, userTimeZone, false, limit, userIdentity, startMinusADay, endPlusADay);
+    return computeEventsProperties(eventIds,
+                                   start,
+                                   end,
+                                   userTimeZone,
+                                   false,
+                                   limit,
+                                   userIdentity,
+                                   startMinusADay,
+                                   endPlusADay,
+                                   attendeesByEventId);
   }
 
   /**
@@ -3418,6 +3439,19 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * @return the right, never null
    */
   private EventWriteRight writeRightOf(Event event, long userIdentityId) {
+    return writeRightOf(event, userIdentityId, eventId -> attendeeService.isEventAttendee(eventId, userIdentityId));
+  }
+
+  /**
+   * {@link #writeRightOf(Event, long)}, with the invitee decision given by the
+   * caller.
+   *
+   * @param event the event, as stored
+   * @param userIdentityId {@link Identity} identifier of the user
+   * @param isInvitee whether the user attends the event of an identifier
+   * @return the right, never null
+   */
+  private EventWriteRight writeRightOf(Event event, long userIdentityId, LongPredicate isInvitee) {
     // The calendar is read first, and always: an event of a subscribed calendar
     // (EXO-90278) is the feed's, and neither its creator nor its owner updates,
     // moves or deletes it. The read is served by the calendar cache.
@@ -3431,7 +3465,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       return EventWriteRight.CREATOR;
     }
     if (event.isAllowAttendeeToUpdate()
-        && attendeeService.isEventAttendee(getEventIdOrParentId(event), userIdentityId)) {
+        && isInvitee.test(getEventIdOrParentId(event))) {
       return EventWriteRight.ATTENDEE;
     }
     if (Utils.canEditCalendar(identityManager, spaceService, calendar.getOwnerId(), userIdentityId)) {
@@ -3451,10 +3485,30 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * @return the permissions, never null
    */
   private EventPermission permissionOf(Event event, long userIdentityId, boolean isEventAttendee) {
-    EventWriteRight writeRight = writeRightOf(event, userIdentityId);
+    return permissionOf(event,
+                        userIdentityId,
+                        isEventAttendee,
+                        eventId -> attendeeService.isEventAttendee(eventId, userIdentityId));
+  }
+
+  /**
+   * {@link #permissionOf(Event, long, boolean)}, with the invitee decision
+   * given by the caller.
+   *
+   * @param event the event, as stored
+   * @param userIdentityId {@link Identity} identifier of the user
+   * @param isEventAttendee whether the user attends the event
+   * @param isInvitee whether the user attends the event of an identifier
+   * @return the permissions, never null
+   */
+  private EventPermission permissionOf(Event event,
+                                       long userIdentityId,
+                                       boolean isEventAttendee,
+                                       LongPredicate isInvitee) {
+    EventWriteRight writeRight = writeRightOf(event, userIdentityId, isInvitee);
     return new EventPermission(writeRight != EventWriteRight.NONE,
                                isEventAttendee,
-                               canMoveWith(writeRight, event, userIdentityId));
+                               canMoveWith(writeRight, event, userIdentityId, isInvitee));
   }
 
   /**
@@ -3481,6 +3535,23 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * @return true when the user may move the event
    */
   private boolean canMoveWith(EventWriteRight writeRight, Event event, long userIdentityId) {
+    return canMoveWith(writeRight,
+                       event,
+                       userIdentityId,
+                       eventId -> attendeeService.isEventAttendee(eventId, userIdentityId));
+  }
+
+  /**
+   * {@link #canMoveWith(EventWriteRight, Event, long)}, with the invitee
+   * decision given by the caller.
+   *
+   * @param writeRight the user's right, as {@link #writeRightOf} answered it
+   * @param event the event, as stored
+   * @param userIdentityId {@link Identity} identifier of the user
+   * @param isInvitee whether the user attends the event of an identifier
+   * @return true when the user may move the event
+   */
+  private boolean canMoveWith(EventWriteRight writeRight, Event event, long userIdentityId, LongPredicate isInvitee) {
     Event moveSubject = event;
     EventWriteRight moveRight = writeRight;
     if (event.getParentId() > 0) {
@@ -3489,7 +3560,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       Event series = agendaEventStorage.getEventById(event.getParentId());
       if (series != null) {
         moveSubject = series;
-        moveRight = writeRightOf(series, userIdentityId);
+        moveRight = writeRightOf(series, userIdentityId, isInvitee);
       }
     }
     if (moveRight == EventWriteRight.CREATOR || moveRight == EventWriteRight.CALENDAR) {
@@ -4291,7 +4362,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                      calenderIds,
                                                                      offset,
                                                                      limit);
-    return computeEventsProperties(eventIds, null, null, userTimeZone, true, limit, userIdentity, null, null);
+    return computeEventsProperties(eventIds, null, null, userTimeZone, true, limit, userIdentity, null, null, new HashMap<>());
   }
 
   @Override
@@ -4348,7 +4419,16 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                              eventFilter.getOffset(),
                                                              eventFilter.getLimit());
     }
-    return computeEventsProperties(eventIds, null, null, userTimeZone, true, eventFilter.getLimit(), userIdentity, null, null);
+    return computeEventsProperties(eventIds,
+                                   null,
+                                   null,
+                                   userTimeZone,
+                                   true,
+                                   eventFilter.getLimit(),
+                                   userIdentity,
+                                   null,
+                                   null,
+                                   new HashMap<>());
   }
 
   @Override
@@ -4464,7 +4544,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                               int limit,
                                               Identity userIdentity,
                                               ZonedDateTime startMinusADay,
-                                              ZonedDateTime endPlusADay) {
+                                              ZonedDateTime endPlusADay,
+                                              Map<Long, EventAttendeeList> attendeesByEventId) {
     if (eventIds == null || eventIds.isEmpty()) {
       return Collections.emptyList();
     }
@@ -4472,7 +4553,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (start != null && (end != null || limit > 0)) {
       events = filterEvents(events, start, end, limit);
     }
-    computeEventsAcl(events, userIdentity);
+    computeEventsAcl(events, userIdentity, attendeesByEventId);
     return events;
   }
 
@@ -4486,18 +4567,35 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    *
    * @param events the events read, copies of the cached ones
    * @param userIdentity the reader
+   * @param attendeesByEventId filled with the attendees of the events that are
+   *          not masked, read once for all the events
    */
-  private void computeEventsAcl(List<Event> events, Identity userIdentity) {
+  private void computeEventsAcl(List<Event> events,
+                                Identity userIdentity,
+                                Map<Long, EventAttendeeList> attendeesByEventId) {
     long userIdentityId = Long.parseLong(userIdentity.getId());
     Map<Long, EventPermission> eventPermissionsMap = new HashMap<>();
     Map<Long, EventAccess> eventAccessMap = new HashMap<>();
     Map<Long, CalendarShareLevel> shareLevels = calendarShareAccess.levelsOf(userIdentityId);
+    // The series of a stored date is read too: the move right is decided on it
+    List<Long> readIds = events.stream()
+                               .flatMap(event -> Stream.of(getEventIdOrParentId(event), event.getParentId()))
+                               .filter(id -> id > 0)
+                               .distinct()
+                               .toList();
+    Map<Long, EventAttendeeList> readAttendees = attendeeService.getEventAttendeesByEventIds(readIds);
+    // An event the read returned no rows for has no attendee
+    LongPredicate isInvitee = id -> Utils.isEventAttendee(identityManager,
+                                                          spaceService,
+                                                          userIdentityId,
+                                                          readAttendees.getOrDefault(id,
+                                                                                     EventAttendeeList.EMPTY_ATTENDEE_LIST));
     events.forEach(event -> {
       long eventId = getEventIdOrParentId(event);
       EventPermission permission = eventPermissionsMap.get(eventId);
       if (permission == null) {
-        boolean isEventAttendee = attendeeService.isEventAttendee(eventId, userIdentityId);
-        permission = permissionOf(event, userIdentityId, isEventAttendee);
+        boolean isEventAttendee = isInvitee.test(eventId);
+        permission = permissionOf(event, userIdentityId, isEventAttendee, isInvitee);
         eventPermissionsMap.put(eventId, permission);
         CalendarShareLevel level = shareLevels.get(event.getCalendarId());
         boolean sharedOnly = level != null
@@ -4507,6 +4605,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       }
       event.setAcl(permission);
       maskForAccess(event, eventAccessMap.get(eventId));
+      EventAttendeeList eventAttendees = readAttendees.get(eventId);
+      if (!event.isMasked() && eventAttendees != null) {
+        attendeesByEventId.put(eventId, eventAttendees);
+      }
     });
   }
 
