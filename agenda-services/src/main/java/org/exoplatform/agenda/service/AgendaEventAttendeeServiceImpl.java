@@ -24,6 +24,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.*;
+import java.util.Collection;
+import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -299,6 +301,14 @@ public class AgendaEventAttendeeServiceImpl implements AgendaEventAttendeeServic
   @Override
   public EventAttendeeList getEventAttendees(long eventId) {
     return attendeeStorage.getEventAttendees(eventId);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public Map<Long, EventAttendeeList> getEventAttendeesByEventIds(Collection<Long> eventIds) {
+    return attendeeStorage.getEventAttendeesByEventIds(eventIds);
   }
 
   /**
