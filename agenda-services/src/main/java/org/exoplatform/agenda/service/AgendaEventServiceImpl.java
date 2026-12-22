@@ -1809,6 +1809,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       // Every answer and every place on the waiting list is carried over
       saveContinuationRows(continuationId, rows);
     } else {
+      // Tells a listener that the split moves its dates: the continuation
+      // names neither the series nor the split date
+      eventModifications.setFormerStart(splitFrom);
+      eventModifications.setFormerEnd(splitFrom.plus(Duration.between(series.getStart(), series.getEnd())));
       // A new date is a new question (D19): every answer but the user's starts
       // over, the waiting list included; the user's own Yes takes a seat
       attendeeService.saveEventAttendees(createdEvent,
@@ -3120,6 +3124,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     AgendaEventModification eventModifications = new AgendaEventModification(eventId, event.getCalendarId(), userIdentityId);
     eventModifications.addModificationType(AgendaEventModificationType.DELETED);
+    eventModifications.setFormerEvent(event);
     attendeeService.sendInvitations(event, eventAttendeeList.getEventAttendees(), eventModifications);
     // Carries the attendees snapshotted above: the rows are deleted along with
     // the event, so a listener that needs to reach them can no longer look them

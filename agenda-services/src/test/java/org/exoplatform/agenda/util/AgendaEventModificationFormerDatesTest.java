@@ -17,6 +17,7 @@
 package org.exoplatform.agenda.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Modifier;
@@ -66,6 +67,24 @@ class AgendaEventModificationFormerDatesTest {
   void theFormerDatesAreTransient() throws Exception {
     assertTrue(Modifier.isTransient(AgendaEventModification.class.getDeclaredField("formerStart").getModifiers()));
     assertTrue(Modifier.isTransient(AgendaEventModification.class.getDeclaredField("formerEnd").getModifiers()));
+  }
+
+  /**
+   * The deleted event stays out of the web-socket message and of the change's
+   * text form (EXO-98132). Mutants: a field no longer transient; the text
+   * exclusion dropped.
+   *
+   * @throws Exception never: the field exists
+   */
+  @Test
+  void theDeletedEventIsNeitherSentNorPrinted() throws Exception {
+    assertTrue(Modifier.isTransient(AgendaEventModification.class.getDeclaredField("formerEvent").getModifiers()));
+    Event deleted = event(ZonedDateTime.of(2027, 3, 9, 10, 0, 0, 0, PARIS));
+    deleted.setSummary("Budget review");
+    AgendaEventModification modification = new AgendaEventModification(1L, 2L, 3L);
+    modification.setFormerEvent(deleted);
+
+    assertFalse(modification.toString().contains("Budget review"));
   }
 
   /**
