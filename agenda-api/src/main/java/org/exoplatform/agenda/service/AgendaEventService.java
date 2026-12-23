@@ -25,7 +25,6 @@ import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.exception.AgendaException;
 import org.exoplatform.agenda.exception.CapacityBelowAcceptedException;
 import org.exoplatform.agenda.model.*;
-import org.exoplatform.agenda.model.EventAttendeeList;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.social.core.identity.model.Identity;
 

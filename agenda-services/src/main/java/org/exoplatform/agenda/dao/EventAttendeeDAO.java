@@ -17,7 +17,6 @@
 package org.exoplatform.agenda.dao;
 
 import java.util.*;
-import java.util.Collection;
 
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
@@ -128,8 +127,7 @@ public class EventAttendeeDAO extends GenericDAOJPAImpl<EventAttendeeEntity, Lon
    * Reads the attendee rows of several events in one statement.
    *
    * @param eventIds event identifiers, not empty
-   * @return the rows of these events, by attendee identity: the order in which
-   *         the unique key of the table gives those of one event
+   * @return the rows of these events, by attendee identity, then by row
    */
   public List<EventAttendeeEntity> getEventAttendeesByEventIds(Collection<Long> eventIds) {
     TypedQuery<EventAttendeeEntity> query =
