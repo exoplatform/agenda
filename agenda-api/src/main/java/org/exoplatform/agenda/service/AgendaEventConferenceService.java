@@ -38,6 +38,6 @@ public interface AgendaEventConferenceService {
    * @return one entry per requested event, as
    *         {@link #getEventConferences(long)} returns it
    */
-  public Map<Long, List<EventConference>> getEventConferencesByEventIds(Collection<Long> eventIds);
+  Map<Long, List<EventConference>> getEventConferencesByEventIds(Collection<Long> eventIds);
 
 }

@@ -1,8 +1,6 @@
 package org.exoplatform.agenda.service;
 
 import java.util.*;
-import java.util.Collection;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
