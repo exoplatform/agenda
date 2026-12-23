@@ -863,6 +863,42 @@ public class AgendaEventSplitTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A split that moves its dates tells the dates its first one had in the
+   * series; one that keeps them tells none (EXO-98132). Mutant: the former
+   * dates set on every split.
+   *
+   * @throws Exception when a write fails
+   */
+  @Test
+  public void aSplitTellsTheFormerDatesOnlyWhenItMovesThem() throws Exception {
+    for (boolean movesADate : new boolean[] { false, true }) {
+      Event series = series(4, 0, testuser2Identity);
+      Event stored = agendaEventService.getEventById(series.getId());
+      Duration length = Duration.between(stored.getStart(), stored.getEnd());
+      ZonedDateTime splitFrom = dates(series).get(1);
+      CREATIONS.clear();
+
+      split(series, splitFrom, testuser1Identity, edits -> {
+        if (movesADate) {
+          edits.setStart(splitFrom.plusHours(1));
+          edits.setEnd(splitFrom.plusHours(2));
+        }
+      }, List.of(), List.of(), false, false);
+
+      assertEquals(1, CREATIONS.size());
+      ZonedDateTime formerStart = CREATIONS.get(0).getFormerStart();
+      ZonedDateTime formerEnd = CREATIONS.get(0).getFormerEnd();
+      if (movesADate) {
+        assertTrue(formerStart.isEqual(splitFrom));
+        assertTrue(formerEnd.isEqual(splitFrom.plus(length)));
+      } else {
+        assertNull(formerStart);
+        assertNull(formerEnd);
+      }
+    }
+  }
+
+  /**
    * The continuation is published as created by a split, and the answers it
    * carries over survive the listeners of the creation.
    *

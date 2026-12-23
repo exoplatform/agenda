@@ -4086,6 +4086,11 @@ public class AgendaEventServiceTest extends BaseAgendaEventTest {
     assertEquals("Modification types are more than expected : " + eventModification.getModificationTypes(),
                  1,
                  eventModification.getModificationTypes().size());
+    // The row is gone: the change carries the event it deleted (EXO-98132).
+    // Mutant: the former event not set
+    assertNotNull(eventModification.getFormerEvent());
+    assertEquals(eventId, eventModification.getFormerEvent().getId());
+    assertEquals(event.getSummary(), eventModification.getFormerEvent().getSummary());
 
     event = agendaEventService.getEventById(eventId, null, Long.parseLong(testuser1Identity.getId()));
     assertNull(event);

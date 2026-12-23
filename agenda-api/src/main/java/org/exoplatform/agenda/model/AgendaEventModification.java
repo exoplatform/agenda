@@ -22,8 +22,11 @@ public class AgendaEventModification {
 
   /**
    * The start the event had before this change, when the change was compared
-   * with the stored event; null otherwise. Transient: this object is also the
-   * web-socket message of the change, which needs no former dates.
+   * with the stored event; null otherwise. On a series split off another, the
+   * start the split's first date had in the series it comes from, only when
+   * the split changes the dates: null when it keeps them. Transient: this
+   * object is also the web-socket message of the change, which needs no former
+   * dates.
    */
   private transient ZonedDateTime          formerStart;
 
@@ -41,6 +44,15 @@ public class AgendaEventModification {
    * who had accepted. Transient, as the former dates.
    */
   private transient Set<Long>              formerAcceptedIdentityIds;
+
+  /**
+   * The event as it was before it was deleted; null on any other change. Its
+   * row is gone once the deletion is told, so a listener reads its title,
+   * dates and recurrence here. Transient, as the former dates, and left out of
+   * the text form: it holds the event's own text.
+   */
+  @ToString.Exclude
+  private transient Event                  formerEvent;
 
   /**
    * Builds a change of an event with what changed.
