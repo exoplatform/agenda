@@ -55,9 +55,9 @@ import org.exoplatform.social.core.manager.IdentityManager;
  * only that a clash is still to come before it sends it. A clash is handed
  * over as a new one only when a move made it. A pair that already overlapped
  * and still does is handed over with its current dates, for the alert its
- * user may already have, and alerts no one again.
- * The user who made the change, who just saw their own calendar, gets no new
- * clash. A series and its dates are not read: only a single meeting.
+ * user may already have, and alerts no one again. So is a clash made by the
+ * user's own move, as they just saw their own calendar, or by their own
+ * answer: an alert they already had on it is open again. A series and its dates are not read: only a single meeting.
  */
 @Service
 public class AgendaEventClashAlertService {

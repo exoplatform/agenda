@@ -154,6 +154,35 @@ class AgendaEventClashAlertServiceTest {
   }
 
   /**
+   * John moves a meeting onto another one of his: he is not alerted, but an
+   * alert he already had on the two is open again. Mutants: the mover alerted;
+   * his clash left out, or not open again.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aClashMadeByTheirOwnMoveOnlyOpensTheMoversAlertAgain() throws Exception {
+    Event moved = event(20L, START, START.plusHours(2), "Review");
+    Event overlapping = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(2L, EventAttendeeResponse.ACCEPTED))));
+    user(2L, "john");
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 2L))
+                                                                                 .thenReturn(new ScheduleConflicts(List.of(conflict(moved,
+                                                                                                                                    overlapping)),
+                                                                                                                   false));
+
+    assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7)));
+
+    List<Map<String, String>> broadcasts = broadcasts(2);
+    assertEquals("john", broadcasts.get(0).get("user"));
+    assertEquals("event:10|event:20", broadcasts.get(0).get("refresh"));
+    assertNull(broadcasts.get(0).get("item"));
+    assertEquals("true", broadcasts.get(0).get("reopen"));
+    assertEquals("event:10|event:20", broadcasts.get(1).get("keep"));
+  }
+
+  /**
    * A move by John started Mary's answer over: she had accepted the moved
    * meeting before it, and still accepts the other one, so the clash is hers,
    * since the move, not she, took her answer back. A second move before she
