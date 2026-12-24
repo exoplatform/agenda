@@ -22,33 +22,51 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.AdditionalAnswers;
 
+import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
+import org.exoplatform.agenda.constant.EventVisibility;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
 import org.exoplatform.agenda.model.AvailabilityConflicts;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventConference;
+import org.exoplatform.agenda.model.EventFilter;
+import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.model.RemoteEvent;
 import org.exoplatform.agenda.service.AgendaAvailabilityService;
+import org.exoplatform.agenda.service.AgendaEventAttendeeService;
+import org.exoplatform.agenda.service.AgendaEventConferenceService;
+import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.agenda.service.AgendaScheduleConflictService;
 import org.exoplatform.agenda.service.BaseAgendaEventTest;
+import org.exoplatform.agenda.service.RecordingStatementInspector;
 import org.exoplatform.agenda.storage.AgendaEventConferenceStorage;
 import org.exoplatform.agenda.util.AgendaDateUtils;
+import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.config.UserPortalConfigService;
 import org.exoplatform.portal.config.model.PortalConfig;
@@ -65,7 +83,13 @@ import io.meeds.social.translation.service.TranslationService;
  */
 public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
-  private AgendaEventMcpTool tool;
+  private AgendaEventMcpTool        tool;
+
+  private AgendaAvailabilityService toolAvailability;
+
+  private UserACL                   toolUserAcl;
+
+  private UserPortalConfigService   toolPortalConfig;
 
   /**
    * Builds the tool on the container's agenda services, as the current user
@@ -86,23 +110,32 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     PortalConfig defaultSite = mock(PortalConfig.class);
     when(defaultSite.getName()).thenReturn("dw");
     when(portalConfigService.getDefaultSite(any())).thenReturn(defaultSite);
-    tool = new AgendaEventMcpTool(agendaCalendarService,
-                                  agendaEventService,
-                                  availabilityService,
+    toolAvailability = availabilityService;
+    toolUserAcl = userAcl;
+    toolPortalConfig = portalConfigService;
+    tool = toolOn(agendaEventService, agendaEventAttendeeService, agendaEventConferenceService);
+  }
+
+  private AgendaEventMcpTool toolOn(AgendaEventService eventService,
+                                    AgendaEventAttendeeService attendeeService,
+                                    AgendaEventConferenceService conferenceService) {
+    return new AgendaEventMcpTool(agendaCalendarService,
+                                  eventService,
+                                  toolAvailability,
                                   mock(AgendaScheduleConflictService.class),
-                                  agendaEventConferenceService,
-                                  agendaEventAttendeeService,
+                                  conferenceService,
+                                  attendeeService,
                                   agendaEventDatePollService,
                                   agendaEventReminderService,
                                   agendaRemoteEventService,
                                   agendaUserSettingsService,
-                                  portalConfigService,
+                                  toolPortalConfig,
                                   mock(ProfilePropertyService.class),
                                   mock(PermanentLinkService.class),
                                   mock(TranslationService.class),
                                   identityManager,
                                   spaceService,
-                                  userAcl);
+                                  toolUserAcl);
   }
 
   /**
@@ -371,6 +404,179 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     event.setOpen(true);
     event.setCapacity(capacity);
     return createEvent(event, Long.parseLong(testuser1Identity.getId()), testuser4Identity, testuser5Identity).getId();
+  }
+
+  /**
+   * The listing reads the attendees and the conferences of its events once,
+   * whatever their number, and answers what reading event by event answers: the
+   * dates of a series with the answer of each, a masked event with nothing.
+   * Mutant: a read per event, or a masked event's conference read for the list.
+   *
+   * @throws Exception when the events can't be created or listed
+   */
+  @Test
+  public void theListingReadsItsAttendeesAndConferencesOnce() throws Exception {
+    ZonedDateTime firstDay = getDate().withZoneSameInstant(ZoneOffset.UTC).plusDays(3);
+    long maskedId = listedEvent(firstDay, 0).getId();
+    listedSeries(firstDay);
+    AgendaEventService eventService = mock(AgendaEventService.class, AdditionalAnswers.delegatesTo(agendaEventService));
+    AgendaEventAttendeeService attendeeService = mock(AgendaEventAttendeeService.class,
+                                                      AdditionalAnswers.delegatesTo(agendaEventAttendeeService));
+    AgendaEventConferenceService conferenceService = mock(AgendaEventConferenceService.class,
+                                                          AdditionalAnswers.delegatesTo(agendaEventConferenceService));
+    doAnswer(invocation -> withMasked(agendaEventService.getEvents((EventFilter) invocation.getArgument(0),
+                                                                   invocation.getArgument(1),
+                                                                   invocation.getArgument(2),
+                                                                   invocation.getArgument(3)),
+                                      maskedId)).when(eventService).getEvents(any(), any(), anyLong(), any());
+    AgendaEventMcpTool listing = toolOn(eventService, attendeeService, conferenceService);
+    String from = firstDay.minusHours(1).format(AgendaDateUtils.RFC_3339_FORMATTER);
+    String to = firstDay.plusDays(2).plusHours(5).format(AgendaDateUtils.RFC_3339_FORMATTER);
+    actAs(testuser1Identity);
+    long fewReads = reads(() -> listing.getAgendaEvents(from, to, null, 100));
+
+    for (int i = 1; i < 5; i++) {
+      listedEvent(firstDay, i);
+    }
+    assertEquals(fewReads, reads(() -> listing.getAgendaEvents(from, to, null, 100)));
+    clearInvocations(attendeeService, conferenceService);
+    List<AgendaEventModel> answered = listing.getAgendaEvents(from, to, null, 100).getEvents();
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(conferenceService, never()).getEventConferences(anyLong());
+
+    // One by one: the service hands back no attendee and the conferences read
+    // for the list are withheld, so the tool reads each event
+    doAnswer(invocation -> withMasked(agendaEventService.getEvents((EventFilter) invocation.getArgument(0),
+                                                                   invocation.getArgument(1),
+                                                                   (long) invocation.getArgument(2)),
+                                      maskedId)).when(eventService).getEvents(any(), any(), anyLong(), any());
+    doReturn(Map.of()).when(conferenceService).getEventConferencesByEventIds(any());
+    assertEquals(listing.getAgendaEvents(from, to, null, 100).getEvents(), answered);
+    verify(conferenceService, atLeast(answered.size() - 1)).getEventConferences(anyLong());
+
+    assertTrue("the series gives several dates", answered.stream().filter(event -> event.getId() == 0).count() > 1);
+    for (AgendaEventModel event : answered) {
+      if (event.getId() == maskedId) {
+        assertTrue(event.getAttendees().isEmpty());
+        assertNull(event.getConferenceUrl());
+      } else {
+        assertEquals(2, event.getAttendees().size());
+        assertNotNull(event.getConferenceUrl());
+      }
+    }
+  }
+
+  /**
+   * The search reads the attendees and the conferences of the hits it returns
+   * once, and none for a hit left out of the window or masked.
+   * Mutant: a read per hit, or a read before the hits are filtered.
+   *
+   * @throws Exception when the events can't be created or searched
+   */
+  @Test
+  public void theSearchReadsItsAttendeesAndConferencesOnce() throws Exception {
+    ZonedDateTime firstDay = getDate().withZoneSameInstant(ZoneOffset.UTC).plusDays(3);
+    List<EventSearchResult> hits = new ArrayList<>();
+    Event shown = listedEvent(firstDay, 0);
+    Event maskedEvent = listedEvent(firstDay, 1);
+    Event later = listedEvent(firstDay.plusDays(20), 2);
+    hits.add(hit(shown));
+    EventSearchResult maskedHit = hit(maskedEvent);
+    maskedHit.setMasked(true);
+    hits.add(maskedHit);
+    hits.add(hit(later));
+    AgendaEventService eventService = mock(AgendaEventService.class, AdditionalAnswers.delegatesTo(agendaEventService));
+    AgendaEventAttendeeService attendeeService = mock(AgendaEventAttendeeService.class,
+                                                      AdditionalAnswers.delegatesTo(agendaEventAttendeeService));
+    AgendaEventConferenceService conferenceService = mock(AgendaEventConferenceService.class,
+                                                          AdditionalAnswers.delegatesTo(agendaEventConferenceService));
+    doReturn(hits).when(eventService).search(any());
+    AgendaEventMcpTool search = toolOn(eventService, attendeeService, conferenceService);
+    String to = firstDay.plusDays(2).format(AgendaDateUtils.RFC_3339_FORMATTER);
+    actAs(testuser1Identity);
+    long fewReads = reads(() -> search.searchAgendaEvents("x", null, to, null));
+    for (int i = 3; i < 7; i++) {
+      hits.add(hit(listedEvent(firstDay, i)));
+    }
+
+    assertEquals(fewReads, reads(() -> search.searchAgendaEvents("x", null, to, null)));
+    clearInvocations(attendeeService, conferenceService);
+    List<AgendaEventModel> answered = search.searchAgendaEvents("x", null, to, null);
+    List<Long> readIds = answered.stream()
+                                 .map(AgendaEventModel::getId)
+                                 .filter(id -> id != maskedEvent.getId())
+                                 .toList();
+    verify(attendeeService).getEventAttendeesByEventIds(readIds);
+    verify(conferenceService).getEventConferencesByEventIds(readIds);
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(conferenceService, never()).getEventConferences(anyLong());
+
+    doReturn(Map.of()).when(attendeeService).getEventAttendeesByEventIds(any());
+    doReturn(Map.of()).when(conferenceService).getEventConferencesByEventIds(any());
+    assertEquals(search.searchAgendaEvents("x", null, to, null), answered);
+    assertEquals(6, answered.size());
+    assertTrue(answered.get(1).getAttendees().isEmpty());
+    assertNull(answered.get(1).getConferenceUrl());
+  }
+
+  private Event listedEvent(ZonedDateTime day, int index) throws Exception {
+    Event event = newEventInstance(day.plusMinutes(index), day.plusMinutes(index + 30), false);
+    event.setRecurrence(null);
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    return agendaEventService.getEventById(createEvent(event,
+                                                       organiserId,
+                                                       testuser1Identity,
+                                                       testuser2Identity).getId());
+  }
+
+  /** A daily series whose organiser answered anew from its second date */
+  private void listedSeries(ZonedDateTime firstDay) throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = firstDay.plusHours(2);
+    Event series = newEventInstance(start, start.plusMinutes(30), false);
+    long seriesId = createEvent(series, organiserId, testuser1Identity, testuser2Identity).getId();
+    List<ZonedDateTime> dates = occurrenceIds(seriesId);
+    agendaEventAttendeeService.sendEventResponse(seriesId, organiserId, EventAttendeeResponse.TENTATIVE);
+    agendaEventAttendeeService.sendUpcomingEventResponse(seriesId,
+                                                         dates.get(1),
+                                                         organiserId,
+                                                         EventAttendeeResponse.ACCEPTED);
+  }
+
+  private static List<Event> withMasked(List<Event> events, long maskedId) {
+    events.stream().filter(event -> event.getId() == maskedId).forEach(event -> {
+      event.setVisibility(EventVisibility.PRIVATE);
+      Utils.maskForAccess(event, EventAccess.SHARED);
+    });
+    return events;
+  }
+
+  private static EventSearchResult hit(Event event) {
+    EventSearchResult hit = new EventSearchResult();
+    hit.setId(event.getId());
+    hit.setCalendarId(event.getCalendarId());
+    hit.setStart(event.getStart());
+    hit.setEnd(event.getEnd());
+    hit.setTimeZoneId(ZoneOffset.UTC);
+    return hit;
+  }
+
+  /**
+   * @return how many statements of a call, on a warm cache, name the attendee
+   *         or the conference table
+   */
+  private long reads(Callable<?> call) throws Exception {
+    restartTransaction();
+    call.call();
+    restartTransaction();
+    RecordingStatementInspector.start();
+    call.call();
+    return RecordingStatementInspector.stop()
+                                      .stream()
+                                      .map(statement -> statement.sql().toUpperCase())
+                                      .filter(sql -> sql.contains("EXO_AGENDA_ATTENDEE ")
+                                          || sql.contains("EXO_AGENDA_CONFERENCE "))
+                                      .count();
   }
 
   private List<ZonedDateTime> occurrenceIds(long seriesId) {

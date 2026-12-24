@@ -766,6 +766,22 @@ public class Utils {
     return rows;
   }
 
+  /**
+   * The identifiers the attendees and the conferences of the events of a list
+   * are stored under: the series' for a computed occurrence, the event's
+   * otherwise. A masked event shows neither, so it is left out.
+   *
+   * @param events events already filtered by the reader's rights
+   * @return each identifier once
+   */
+  public static List<Long> getShownContentEventIds(Collection<? extends Event> events) {
+    return events.stream()
+                 .filter(event -> !event.isMasked())
+                 .map(event -> event.getId() > 0 ? event.getId() : event.getParentId())
+                 .distinct()
+                 .toList();
+  }
+
   public static boolean isEventAttendee(IdentityManager identityManager,
                                         SpaceService spaceService,
                                         long identityId,

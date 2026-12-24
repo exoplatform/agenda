@@ -380,7 +380,18 @@ public class AgendaEventAttendeeServiceImpl implements AgendaEventAttendeeServic
   @Override
   public List<EventAttendee> getSeriesAttendees(long seriesId) throws ObjectNotFoundException {
     Event series = getExistingEvent(seriesId);
-    List<EventAttendee> rows = attendeeStorage.getEventAttendees(seriesId).getEventAttendees();
+    return rowsReadAsAWhole(series, attendeeStorage.getEventAttendees(seriesId).getEventAttendees());
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public List<EventAttendee> getSeriesAttendees(long seriesId, List<EventAttendee> rows) throws ObjectNotFoundException {
+    return rowsReadAsAWhole(getExistingEvent(seriesId), rows);
+  }
+
+  private List<EventAttendee> rowsReadAsAWhole(Event series, List<EventAttendee> rows) {
     if (series.getRecurrence() == null) {
       return rows;
     }
