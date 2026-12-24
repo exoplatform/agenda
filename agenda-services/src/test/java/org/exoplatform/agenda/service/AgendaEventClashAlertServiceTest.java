@@ -17,6 +17,7 @@
 package org.exoplatform.agenda.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -179,11 +180,12 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of()));
     assertEquals(1, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of(1L, 2L)));
 
-    List<Map<String, String>> broadcasts = broadcasts(5);
+    List<Map<String, String>> broadcasts = broadcasts(6);
     assertEquals("mary", broadcasts.get(0).get("user"));
-    assertEquals("event:10|event:20", broadcasts.get(0).get("keep"));
-    assertEquals("mary", broadcasts.get(2).get("user"));
-    assertEquals("event:10|event:20", broadcasts.get(2).get("item"));
+    assertEquals("event:10|event:20", broadcasts.get(0).get("refresh"));
+    assertEquals("event:10|event:20", broadcasts.get(1).get("keep"));
+    assertEquals("mary", broadcasts.get(3).get("user"));
+    assertEquals("event:10|event:20", broadcasts.get(3).get("item"));
   }
 
   /**
@@ -219,8 +221,9 @@ class AgendaEventClashAlertServiceTest {
   /**
    * A pair that already overlapped before the move, or a change that is not
    * a move, alerts no one, but the list keeps the clash, so its alert, if
-   * any, stands. Mutants: the former dates not compared, the kept
-   * clash left out of the list.
+   * any, stands, with the meetings' current dates. Mutants: the former dates
+   * not compared, the kept clash left out of the list or handed over as new,
+   * its dates not given.
    *
    * @throws Exception never: the services declare it
    */
@@ -239,8 +242,16 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(0, service.eventChanged(20L, 2L, START.plusMinutes(30), START.plusHours(2)));
     assertEquals(0, service.eventChanged(20L, 2L, null, null));
 
-    for (Map<String, String> sync : broadcasts(2)) {
-      assertEquals("event:10|event:20", sync.get("keep"));
+    List<Map<String, String>> broadcasts = broadcasts(4);
+    for (int change = 0; change < 2; change++) {
+      Map<String, String> refresh = broadcasts.get(2 * change);
+      assertEquals("mary", refresh.get("user"));
+      assertEquals("event:10|event:20", refresh.get("refresh"));
+      assertNull(refresh.get("item"));
+      assertEquals(START.toInstant().toString(), refresh.get("start"));
+      assertEquals(START.plusHours(2).toInstant().toString(), refresh.get("end"));
+      assertEquals(START.plusHours(3).toInstant().toString(), refresh.get("otherEnd"));
+      assertEquals("event:10|event:20", broadcasts.get(2 * change + 1).get("keep"));
     }
   }
 

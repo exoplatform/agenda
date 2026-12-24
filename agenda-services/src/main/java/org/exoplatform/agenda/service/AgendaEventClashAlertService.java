@@ -98,8 +98,9 @@ public class AgendaEventClashAlertService {
    * each of them the clashes of that meeting that still stand, which retires
    * the others: a move, a cancellation, a meeting over. A clash is new only
    * when the other meeting did not overlap the meeting's former dates: a
-   * pair that already overlapped, or a change of status, alerts no one. The
-   * user who changed it gets no new clash.
+   * pair that already overlapped, or a change of status, alerts no one, but
+   * an alert already kept on it gets the current dates. The user who changed
+   * it gets no new clash.
    *
    * @param eventId the meeting that changed
    * @param modifierId the identity of the user who changed it
@@ -225,11 +226,26 @@ public class AgendaEventClashAlertService {
           clash.put("user", userName);
           broadcast(clash);
           clashes++;
+        } else {
+          broadcast(refresh(userName, clash));
         }
       }
     }
     broadcast(sync(userName, eventKey(event), kept));
     return clashes;
+  }
+
+  /**
+   * @param userName a user
+   * @param clash a clash that still stands and is not new for the user
+   * @return the map that gives the user's alert on it, if any, the meetings'
+   *         current dates, without alerting again
+   */
+  private static Map<String, String> refresh(String userName, Map<String, String> clash) {
+    Map<String, String> refresh = new HashMap<>(clash);
+    refresh.put("user", userName);
+    refresh.put("refresh", refresh.remove("item"));
+    return refresh;
   }
 
   /**
