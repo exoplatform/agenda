@@ -103,6 +103,7 @@ import org.exoplatform.agenda.service.AgendaScheduleConflictService;
 import org.exoplatform.agenda.service.AgendaUserSettingsService;
 import org.exoplatform.agenda.util.AgendaDateUtils;
 import org.exoplatform.agenda.util.CalendarFeedIcsWriter;
+import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.commons.utils.ListAccess;
@@ -291,12 +292,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                               startDatetime,
                                               endDatetime,
                                               limit);
-    List<Event> events = agendaEventService.getEvents(eventFilter, TIMEZONE, userIdentityId);
-    List<AgendaEventModel> eventEntities = events.stream()
-                                                 .map(this::toAgendaEventModel)
-                                                 .filter(Objects::nonNull)
-                                                 .toList();
-    return new AgendaEventCollectionModel(eventEntities, start, end, limit);
+    Map<Long, EventAttendeeList> readAttendees = new HashMap<>();
+    List<Event> events = agendaEventService.getEvents(eventFilter, TIMEZONE, userIdentityId, readAttendees);
+    return new AgendaEventCollectionModel(toAgendaEventModels(events, readAttendees), start, end, limit);
   }
 
   public AgendaEventModel getAgendaEventById(long eventId) throws ObjectNotFoundException, IllegalAccessException {
@@ -1222,13 +1220,15 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     List<EventSearchResult> results = agendaEventService.search(filter);
     ZonedDateTime startFilter = StringUtils.isBlank(start) ? null : toZonedDateTime(start);
     ZonedDateTime endFilter = StringUtils.isBlank(end) ? null : toZonedDateTime(end);
-    return results.stream()
-                  .filter(event -> startFilter == null || event.getEnd() == null || !event.getEnd().isBefore(startFilter))
-                  .filter(event -> endFilter == null || event.getStart() == null || !event.getStart().isAfter(endFilter))
-                  .filter(event -> isOwnedByOneOf(event.getCalendarId(), spaceIdentityIds))
-                  .map(this::toAgendaEventModel)
-                  .filter(Objects::nonNull)
-                  .toList();
+    List<EventSearchResult> shownResults =
+        results.stream()
+               .filter(event -> startFilter == null || event.getEnd() == null || !event.getEnd().isBefore(startFilter))
+               .filter(event -> endFilter == null || event.getStart() == null || !event.getStart().isAfter(endFilter))
+               .filter(event -> isOwnedByOneOf(event.getCalendarId(), spaceIdentityIds))
+               .toList();
+    Map<Long, EventAttendeeList> readAttendees =
+        agendaEventAttendeeService.getEventAttendeesByEventIds(Utils.getShownContentEventIds(shownResults));
+    return toAgendaEventModels(shownResults, readAttendees);
   }
 
   // Report the clashes already on the current user's own calendar over a window, computed server-side: the
@@ -1434,9 +1434,33 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     return new TimeBlockModel(formatDate(Date.from(start.toInstant())), formatDate(Date.from(end.toInstant())));
   }
 
-  @SneakyThrows
+  /**
+   * The answers of the events a listing returns, their conferences read once
+   * for all of them.
+   *
+   * @param events events already returned to the current user
+   * @param readAttendees attendees already read for these events
+   * @return the models, in the order of the events
+   */
+  private List<AgendaEventModel> toAgendaEventModels(List<? extends Event> events,
+                                                     Map<Long, EventAttendeeList> readAttendees) {
+    Map<Long, List<EventConference>> readConferences =
+        agendaEventConferenceService.getEventConferencesByEventIds(Utils.getShownContentEventIds(events));
+    return events.stream()
+                 .map(event -> toAgendaEventModel(event, readAttendees, readConferences))
+                 .filter(Objects::nonNull)
+                 .toList();
+  }
+
   private AgendaEventModel toAgendaEventModel(Event event) {
-    List<EventAttendee> shownAttendees = getShownAttendees(event);
+    return toAgendaEventModel(event, Collections.emptyMap(), Collections.emptyMap());
+  }
+
+  @SneakyThrows
+  private AgendaEventModel toAgendaEventModel(Event event,
+                                              Map<Long, EventAttendeeList> readAttendees,
+                                              Map<Long, List<EventConference>> readConferences) {
+    List<EventAttendee> shownAttendees = getShownAttendees(event, readAttendees);
     List<AgendaEventAttendeeModel> eventAttendees = toAttendeeModels(shownAttendees);
     long currentIdentityId = getCurrentUserIdentityId();
     // Each attendee is shown once, so the current user's entry is their answer
@@ -1456,7 +1480,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                           .toInstant())),
                                 event.getLocation(),
                                 getUrl(event.getId()),
-                                getConferenceUrl(event),
+                                getConferenceUrl(event, readConferences),
                                 event.isAllDay(),
                                 eventAttendees,
                                 userAnswer,
@@ -1680,13 +1704,16 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     return spaceIdentity.getIdentityId();
   }
 
-  private String getConferenceUrl(Event event) {
+  private String getConferenceUrl(Event event, Map<Long, List<EventConference>> readConferences) {
     if (event.isMasked()) {
       // Withheld with the rest of the content (EXO-90357)
       return null;
     }
     long eventId = isComputedOccurrence(event) ? event.getParentId() : event.getId();
-    List<EventConference> eventConferences = agendaEventConferenceService.getEventConferences(eventId);
+    List<EventConference> eventConferences = readConferences.get(eventId);
+    if (eventConferences == null) {
+      eventConferences = agendaEventConferenceService.getEventConferences(eventId);
+    }
     if (CollectionUtils.isEmpty(eventConferences)) {
       return null;
     } else {
@@ -1705,7 +1732,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   }
 
   private List<AgendaEventAttendeeModel> getEventAttendees(Event event) {
-    return toAttendeeModels(getShownAttendees(event));
+    return toAttendeeModels(getShownAttendees(event, Collections.emptyMap()));
   }
 
   /**
@@ -1716,9 +1743,12 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * of a series, each over a range of its dates.
    *
    * @param event the event read
+   * @param readAttendees attendees already read, keyed by event identifier. A
+   *          series read as a whole is always read again here, as is an event
+   *          the map doesn't hold
    * @return its attendees, none for a masked event
    */
-  private List<EventAttendee> getShownAttendees(Event event) {
+  private List<EventAttendee> getShownAttendees(Event event, Map<Long, EventAttendeeList> readAttendees) {
     if (event == null || event.isMasked()) {
       // A masked event (EXO-90357) names nobody: who attends is content
       return Collections.emptyList();
@@ -1733,7 +1763,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       // The series was deleted since it was read
       return Collections.emptyList();
     }
-    EventAttendeeList eventAttendeeList = agendaEventAttendeeService.getEventAttendees(eventId);
+    EventAttendeeList eventAttendeeList = readAttendees.get(eventId);
+    if (eventAttendeeList == null) {
+      eventAttendeeList = agendaEventAttendeeService.getEventAttendees(eventId);
+    }
     if (eventAttendeeList == null || CollectionUtils.isEmpty(eventAttendeeList.getEventAttendees())) {
       return Collections.emptyList();
     } else if (computedOccurrence && event.getOccurrence() != null && event.getOccurrence().getId() != null) {

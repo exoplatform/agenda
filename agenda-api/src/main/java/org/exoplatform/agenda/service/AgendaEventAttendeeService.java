@@ -347,6 +347,21 @@ public interface AgendaEventAttendeeService {
   List<EventAttendee> getSeriesAttendees(long seriesId) throws ObjectNotFoundException;
 
   /**
+   * As {@link #getSeriesAttendees(long)}, on rows already read, so that a
+   * caller which lists several events does not read their attendees one by one.
+   * It checks no right.
+   *
+   * @param seriesId Technical identifier of the series, or of the event
+   * @param rows attendee rows of the event, all of them or all of those of some
+   *          attendees, as {@link #getEventAttendeesByEventIds(Collection)}
+   *          reads them
+   * @return each attendee of the rows once
+   * @throws ObjectNotFoundException when event with provided identifier doesn't
+   *           exists
+   */
+  List<EventAttendee> getSeriesAttendees(long seriesId, List<EventAttendee> rows) throws ObjectNotFoundException;
+
+  /**
    * Counts the seats of one date of an event: on a date with its own row, or
    * on an event of no series, every row of it; on a date of a series with no
    * row of its own, the series' rows valid at that date. With no date on a

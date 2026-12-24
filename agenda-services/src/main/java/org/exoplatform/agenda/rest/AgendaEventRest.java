@@ -285,31 +285,13 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       Map<Long, EventAttendeeList> readAttendees = new HashMap<>();
       List<Event> events = agendaEventService.getEvents(eventFilter, userTimeZone, userIdentityId, readAttendees);
       Map<Long, EventAttendeeList> attendeesByParentEventId = new HashMap<>();
-      Map<Long, List<EventConference>> conferencesByParentEventId = new HashMap<>();
       Map<Long, List<EventReminder>> remindersByParentEventId = new HashMap<>();
       Map<Long, List<EventDateOptionEntity>> dateOptionsByParentEventId = new HashMap<>();
-      Map<Long, RemoteEvent> remoteEventByParentEventId = new HashMap<>();
       List<String> expandProperties = StringUtils.isBlank(expand) ? Collections.emptyList()
                                                                   : Arrays.asList(StringUtils.split(expand.replaceAll(" ", ""),
                                                                                                     ","));
-      if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
-        try {
-          List<Long> shownEventIds = events.stream()
-                                           .filter(event -> !event.isMasked())
-                                           .map(event -> event.getId() > 0 ? event.getId() : event.getParentId())
-                                           .distinct()
-                                           .toList();
-          conferencesByParentEventId.putAll(agendaEventConferenceService.getEventConferencesByEventIds(shownEventIds));
-        } catch (Exception e) {
-          LOG.warn("Error retrieving the conferences of the events, retrieve them event by event", e);
-        }
-      }
-      List<Long> eventAndSeriesIds = events.stream()
-                                           .flatMap(event -> Stream.of(event.getId(), event.getParentId()))
-                                           .filter(id -> id > 0)
-                                           .distinct()
-                                           .toList();
-      remoteEventByParentEventId.putAll(agendaRemoteEventService.findRemoteEventsByEventIds(eventAndSeriesIds, userIdentityId));
+      Map<Long, List<EventConference>> conferencesByParentEventId = readShownConferences(events, expandProperties);
+      Map<Long, RemoteEvent> remoteEventByParentEventId = readRemoteEvents(events, userIdentityId);
       List<EventEntity> eventEntities = events.stream().map(event -> {
         EventEntity eventEntity = RestEntityBuilder.fromEvent(agendaCalendarService,
                                                               agendaEventService,
@@ -600,20 +582,11 @@ public class AgendaEventRest implements ResourceContainer, Startable {
     try {
       ZoneId userTimeZone = StringUtils.isBlank(timeZoneId) ? ZoneOffset.UTC : ZoneId.of(timeZoneId);
       List<Event> events = agendaEventService.getExceptionalOccurrenceEvents(parentEventId, userTimeZone, userIdentityId);
-      List<EventEntity> eventEntities = events.stream()
-                                              .map(event -> getEventEntity(identityManager,
-                                                                           agendaCalendarService,
-                                                                           agendaEventService,
-                                                                           agendaRemoteEventService,
-                                                                           agendaEventDatePollService,
-                                                                           agendaEventReminderService,
-                                                                           agendaEventConferenceService,
-                                                                           agendaEventAttendeeService,
-                                                                           event,
-                                                                           null,
-                                                                           userTimeZone,
-                                                                           expandProperties))
-                                              .collect(Collectors.toList());
+      List<EventEntity> eventEntities = getEventEntities(events,
+                                                         userTimeZone,
+                                                         userIdentityId,
+                                                         expandProperties,
+                                                         readShownAttendees(events, expandProperties));
       return Response.ok(eventEntities).build();
     } catch (IllegalAccessException e) {
       LOG.warn("User '{}' attempts to access not authorized events", RestUtils.getCurrentUser(), e);
@@ -1801,6 +1774,9 @@ public class AgendaEventRest implements ResourceContainer, Startable {
     ZoneId userTimeZone = StringUtils.isBlank(timeZoneId) ? ZoneOffset.UTC : ZoneId.of(timeZoneId);
 
     List<EventSearchResult> searchResults = agendaEventService.search(new AgendaEventSearchFilter(currentUserId, userTimeZone, query, getSpaceIdentityIds(spaceIds), sortField, sortDirection, offset, limit));
+    Map<Long, EventAttendeeList> readAttendees = readShownAttendees(searchResults, expandProperties);
+    Map<Long, List<EventConference>> readConferences = readShownConferences(searchResults, expandProperties);
+    Map<Long, RemoteEvent> readRemoteEvents = readRemoteEvents(searchResults, currentUserId);
     List<EventSearchResultEntity> results = searchResults.stream()
                                                          .map(searchResult -> getEventSearchResultEntity(identityManager,
                                                                                                          agendaCalendarService,
@@ -1813,7 +1789,10 @@ public class AgendaEventRest implements ResourceContainer, Startable {
                                                                                                          searchResult,
                                                                                                          null,
                                                                                                          userTimeZone,
-                                                                                                         expandProperties))
+                                                                                                         expandProperties,
+                                                                                                         readAttendees,
+                                                                                                         readConferences,
+                                                                                                         readRemoteEvents))
                                                          .collect(Collectors.toList());
     return Response.ok(results).build();
   }
@@ -1908,24 +1887,12 @@ public class AgendaEventRest implements ResourceContainer, Startable {
                                                                                                offset,
                                                                                                limit);
 
-      List<Event> events = agendaEventService.getEventDatePolls(eventFilter, userTimeZone, userIdentityId);
+      Map<Long, EventAttendeeList> readAttendees = new HashMap<>();
+      List<Event> events = agendaEventService.getEventDatePolls(eventFilter, userTimeZone, userIdentityId, readAttendees);
       List<String> expandProperties = StringUtils.isBlank(expand) ? Collections.emptyList()
                                                                   : Arrays.asList(StringUtils.split(expand.replaceAll(" ", ""),
                                                                                                     ","));
-      List<EventEntity> eventEntities = events.stream()
-                                              .map(event -> getEventEntity(identityManager,
-                                                                           agendaCalendarService,
-                                                                           agendaEventService,
-                                                                           agendaRemoteEventService,
-                                                                           agendaEventDatePollService,
-                                                                           agendaEventReminderService,
-                                                                           agendaEventConferenceService,
-                                                                           agendaEventAttendeeService,
-                                                                           event,
-                                                                           null,
-                                                                           userTimeZone,
-                                                                           expandProperties))
-                                              .collect(Collectors.toList());
+      List<EventEntity> eventEntities = getEventEntities(events, userTimeZone, userIdentityId, expandProperties, readAttendees);
       eventList.setEvents(eventEntities);
       eventList.setSize(agendaEventService.countEventDatePolls(ownerIds, userIdentityId));
       return Response.ok(eventList).build();
@@ -1989,28 +1956,17 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       EventList eventList = new EventList();
       eventList.setLimit(limit);
       if (limit > 0) {
+        Map<Long, EventAttendeeList> readAttendees = new HashMap<>();
         List<Event> events = agendaEventService.getPendingEvents(ownerIds,
                                                                  userIdentityId,
                                                                  userTimeZone,
                                                                  offset,
-                                                                 limit);
+                                                                 limit,
+                                                                 readAttendees);
         List<String> expandProperties = StringUtils.isBlank(expand) ? Collections.emptyList()
                                                                     : Arrays.asList(StringUtils.split(expand.replaceAll(" ", ""),
                                                                                                       ","));
-        List<EventEntity> eventEntities = events.stream()
-                                                .map(event -> getEventEntity(identityManager,
-                                                                             agendaCalendarService,
-                                                                             agendaEventService,
-                                                                             agendaRemoteEventService,
-                                                                             agendaEventDatePollService,
-                                                                             agendaEventReminderService,
-                                                                             agendaEventConferenceService,
-                                                                             agendaEventAttendeeService,
-                                                                             event,
-                                                                             null,
-                                                                             userTimeZone,
-                                                                             expandProperties))
-                                                .collect(Collectors.toList());
+        List<EventEntity> eventEntities = getEventEntities(events, userTimeZone, userIdentityId, expandProperties, readAttendees);
         eventList.setEvents(eventEntities);
       }
       eventList.setSize(agendaEventService.countPendingEvents(ownerIds, userIdentityId));
@@ -2101,6 +2057,96 @@ public class AgendaEventRest implements ResourceContainer, Startable {
     }
   }
   
+  /**
+   * Builds the answers of the events of a list, their conferences and the
+   * reader's remote events read once for all of them.
+   *
+   * @param events events already filtered by the reader's rights
+   * @param userTimeZone time zone of the reader
+   * @param userIdentityId identity identifier of the reader
+   * @param expandProperties properties to fill
+   * @param readAttendees attendees already read for these events
+   * @return the answers, in the order of the events
+   */
+  private List<EventEntity> getEventEntities(List<Event> events,
+                                             ZoneId userTimeZone,
+                                             long userIdentityId,
+                                             List<String> expandProperties,
+                                             Map<Long, EventAttendeeList> readAttendees) {
+    Map<Long, List<EventConference>> readConferences = readShownConferences(events, expandProperties);
+    Map<Long, RemoteEvent> readRemoteEvents = readRemoteEvents(events, userIdentityId);
+    return events.stream()
+                 .map(event -> getEventEntity(identityManager,
+                                              agendaCalendarService,
+                                              agendaEventService,
+                                              agendaRemoteEventService,
+                                              agendaEventDatePollService,
+                                              agendaEventReminderService,
+                                              agendaEventConferenceService,
+                                              agendaEventAttendeeService,
+                                              event,
+                                              null,
+                                              userTimeZone,
+                                              expandProperties,
+                                              readAttendees,
+                                              readConferences,
+                                              readRemoteEvents))
+                 .collect(Collectors.toList());
+  }
+
+  /**
+   * Reads once the attendees of the events a list shows, when its answer
+   * carries them.
+   *
+   * @param events events already filtered by the reader's rights
+   * @param expandProperties properties to fill
+   * @return the attendees keyed by event identifier, empty when not asked for
+   */
+  private Map<Long, EventAttendeeList> readShownAttendees(List<? extends Event> events, List<String> expandProperties) {
+    if (expandProperties.contains("all") || expandProperties.contains("attendees") || expandProperties.contains("response")) {
+      return agendaEventAttendeeService.getEventAttendeesByEventIds(Utils.getShownContentEventIds(events));
+    }
+    return Collections.emptyMap();
+  }
+
+  /**
+   * Reads once the conferences of the events a list shows, when its answer
+   * carries them. On a failure the map stays empty and each event reads its
+   * own.
+   *
+   * @param events events already filtered by the reader's rights
+   * @param expandProperties properties to fill
+   * @return a modifiable map of the conferences keyed by event identifier
+   */
+  private Map<Long, List<EventConference>> readShownConferences(List<? extends Event> events, List<String> expandProperties) {
+    Map<Long, List<EventConference>> conferences = new HashMap<>();
+    if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
+      try {
+        conferences.putAll(agendaEventConferenceService.getEventConferencesByEventIds(Utils.getShownContentEventIds(events)));
+      } catch (Exception e) {
+        LOG.warn("Error retrieving the conferences of the events, retrieve them event by event", e);
+      }
+    }
+    return conferences;
+  }
+
+  /**
+   * Reads once the reader's remote events of the events of a list and of their
+   * series.
+   *
+   * @param events events already filtered by the reader's rights
+   * @param userIdentityId identity identifier of the reader
+   * @return a modifiable map of the remote events keyed by event identifier
+   */
+  private Map<Long, RemoteEvent> readRemoteEvents(List<? extends Event> events, long userIdentityId) {
+    List<Long> eventAndSeriesIds = events.stream()
+                                         .flatMap(event -> Stream.of(event.getId(), event.getParentId()))
+                                         .filter(id -> id > 0)
+                                         .distinct()
+                                         .toList();
+    return new HashMap<>(agendaRemoteEventService.findRemoteEventsByEventIds(eventAndSeriesIds, userIdentityId));
+  }
+
   private List<Long> getSpaceIdentityIds(List<Long> spaceIds) {
     if (CollectionUtils.isEmpty(spaceIds)) {
       return Collections.emptyList();

@@ -643,6 +643,25 @@ public interface AgendaEventService {
                                 long attendeeId) throws IllegalAccessException;
 
   /**
+   * As {@link #getEventDatePolls(EventFilter, ZoneId, long)}, handing back the
+   * attendees read to compute the polls' permissions, so that a caller which
+   * shows them does not read them again.
+   *
+   * @param eventFilter a filter used to define criteria to get list of objects
+   * @param userTimeZone used to compute events dates switch given time zone
+   * @param attendeeId user {@link Identity} identifier
+   * @param attendeesByEventId filled with the attendees of each returned poll
+   *          that is not masked, keyed by event identifier
+   * @return {@link List} date poll {@link Event} for user
+   * @throws IllegalAccessException when user is not an allowed to access one of
+   *           ownerIds events
+   */
+  List<Event> getEventDatePolls(EventFilter eventFilter,
+                                ZoneId userTimeZone,
+                                long attendeeId,
+                                Map<Long, EventAttendeeList> attendeesByEventId) throws IllegalAccessException;
+
+  /**
    * Count pending date polls where the current user is invited
    *
    * @param ownerIds {@link List} of {@link Identity} technical identifier
@@ -670,6 +689,29 @@ public interface AgendaEventService {
                                ZoneId userTimeZone,
                                int offset,
                                int limit) throws Exception;
+
+  /**
+   * As {@link #getPendingEvents(List, long, ZoneId, int, int)}, handing back the
+   * attendees read to compute the events' permissions, so that a caller which
+   * shows them does not read them again.
+   *
+   * @param ownerIds {@link List} of {@link Identity} technical identifier
+   * @param userIdentityId user {@link Identity} identifier
+   * @param userTimeZone User time zone
+   * @param offset offset of the events to retrieve
+   * @param limit Limit of events to retrieve
+   * @param attendeesByEventId filled with the attendees of each returned event
+   *          that is not masked, keyed by event identifier
+   * @return {@link List} of {@link Event}
+   * @throws IllegalAccessException when user is not an allowed to access one of
+   *           ownerIds events
+   */
+  List<Event> getPendingEvents(List<Long> ownerIds,
+                               long userIdentityId,
+                               ZoneId userTimeZone,
+                               int offset,
+                               int limit,
+                               Map<Long, EventAttendeeList> attendeesByEventId) throws Exception;
 
   /**
    * Count pending events that the selected user didn't answered yet

@@ -4340,6 +4340,19 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                       ZoneId userTimeZone,
                                       int offset,
                                       int limit) throws Exception {
+    return getPendingEvents(ownerIds, userIdentityId, userTimeZone, offset, limit, new HashMap<>());
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public List<Event> getPendingEvents(List<Long> ownerIds,
+                                      long userIdentityId,
+                                      ZoneId userTimeZone,
+                                      int offset,
+                                      int limit,
+                                      Map<Long, EventAttendeeList> attendeesByEventId) throws Exception {
     Identity userIdentity = identityManager.getIdentity(String.valueOf(userIdentityId));
     if (userIdentity == null) {
       throw new IllegalStateException("User with identity id " + userIdentityId + " doesn't exist");
@@ -4362,7 +4375,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                      calenderIds,
                                                                      offset,
                                                                      limit);
-    return computeEventsProperties(eventIds, null, null, userTimeZone, true, limit, userIdentity, null, null, new HashMap<>());
+    return computeEventsProperties(eventIds, null, null, userTimeZone, true, limit, userIdentity, null, null, attendeesByEventId);
   }
 
   @Override
@@ -4389,6 +4402,17 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   public List<Event> getEventDatePolls(EventFilter eventFilter,
                                        ZoneId userTimeZone,
                                        long userIdentityId) throws IllegalAccessException {
+    return getEventDatePolls(eventFilter, userTimeZone, userIdentityId, new HashMap<>());
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public List<Event> getEventDatePolls(EventFilter eventFilter,
+                                       ZoneId userTimeZone,
+                                       long userIdentityId,
+                                       Map<Long, EventAttendeeList> attendeesByEventId) throws IllegalAccessException {
     Identity userIdentity = identityManager.getIdentity(String.valueOf(userIdentityId));
     if (userIdentity == null) {
       throw new IllegalStateException("User with identity id " + userIdentityId + " doesn't exist");
@@ -4428,7 +4452,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                    userIdentity,
                                    null,
                                    null,
-                                   new HashMap<>());
+                                   attendeesByEventId);
   }
 
   @Override
