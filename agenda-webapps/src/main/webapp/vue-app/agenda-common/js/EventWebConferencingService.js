@@ -10,7 +10,7 @@ export function getAllProviders(spaceIdentityId) {
 }
 
 // the lookup of a call never settles when no connector registered its provider on the page
-const CALL_DELETE_TIMEOUT = 5000;
+const CALL_TIMEOUT = 5000;
 
 export function deleteEventWebConferencing(event,conference) {
   const providerType = conference && conference.type;
@@ -20,7 +20,7 @@ export function deleteEventWebConferencing(event,conference) {
   }
   let timer;
   const timeout = new Promise((resolve, reject) => {
-    timer = window.setTimeout(() => reject(new Error(`The call of ${conference.url} was not deleted in time`)), CALL_DELETE_TIMEOUT);
+    timer = window.setTimeout(() => reject(new Error(`The call of ${conference.url} was not deleted in time`)), CALL_TIMEOUT);
   });
   return Promise.race([Promise.resolve(deleteConference(event, conference)), timeout])
     .finally(() => window.clearTimeout(timer));
@@ -96,8 +96,25 @@ function createConference(event, conference) {
 }
 
 function updateConference(event, conference) {
+  const lookup = Promise.resolve(global.webConferencing.findCallId(conference.url, conference.type));
+  let timer;
+  const expiry = new Promise(resolve => timer = window.setTimeout(() => resolve(true), CALL_TIMEOUT));
+  return Promise.race([lookup.then(() => false, () => false), expiry])
+    .then(expired => {
+      window.clearTimeout(timer);
+      if (expired) {
+        // the conference is saved as it is: a later answer changes nothing, and no call is created instead
+        // eslint-disable-next-line no-console
+        console.warn(`The call of ${conference.url} was not found in time, it is kept as it is`);
+        return conference;
+      }
+      return updateFoundConference(event, conference, lookup);
+    });
+}
+
+function updateFoundConference(event, conference, lookup) {
   let callId = null;
-  return global.webConferencing.findCallId(conference.url, conference.type)
+  return lookup
     .then(data => {
       if (!data) {
         throw new Error(`Conference with url ${conference.url} doesn't exist. Creating new one.`);
