@@ -53,9 +53,11 @@ import org.exoplatform.social.core.manager.IdentityManager;
  * lists the clashes of the meeting that still stand, so that EVA retires the
  * ones a move, a cancellation, a decline or a delete resolved: EVA checks
  * only that a clash is still to come before it sends it. A clash is handed
- * over only when a move made it, never for a pair that already overlapped.
- * The user who made the change, who just saw their own calendar, gets no new
- * clash. A series and its dates are not read: only a single meeting.
+ * over as a new one only when a move made it. A pair that already overlapped
+ * and still does is handed over with its current dates, for the alert its
+ * user may already have, and alerts no one again. So is a clash made by the
+ * user's own move, as they just saw their own calendar, or by their own
+ * answer: an alert they already had on it is open again. A series and its dates are not read: only a single meeting.
  */
 @Service
 public class AgendaEventClashAlertService {
@@ -98,8 +100,9 @@ public class AgendaEventClashAlertService {
    * each of them the clashes of that meeting that still stand, which retires
    * the others: a move, a cancellation, a meeting over. A clash is new only
    * when the other meeting did not overlap the meeting's former dates: a
-   * pair that already overlapped, or a change of status, alerts no one. The
-   * user who changed it gets no new clash.
+   * pair that already overlapped, or a change of status, alerts no one, but
+   * an alert already kept on it gets the current dates. The user who changed
+   * it gets no new clash.
    *
    * @param eventId the meeting that changed
    * @param modifierId the identity of the user who changed it
@@ -225,11 +228,29 @@ public class AgendaEventClashAlertService {
           clash.put("user", userName);
           broadcast(clash);
           clashes++;
+        } else {
+          broadcast(refresh(userName, clash, accepts));
         }
       }
     }
     broadcast(sync(userName, eventKey(event), kept));
     return clashes;
+  }
+
+  /**
+   * @param userName a user
+   * @param clash a clash that still stands and is not new for the user
+   * @param accepts whether the user accepts the meeting: a clash they settled
+   *          by declining it is open again only then
+   * @return the map that gives the user's alert on it, if any, the meetings'
+   *         current dates, without alerting again
+   */
+  private static Map<String, String> refresh(String userName, Map<String, String> clash, boolean accepts) {
+    Map<String, String> refresh = new HashMap<>(clash);
+    refresh.put("user", userName);
+    refresh.put("refresh", refresh.remove("item"));
+    refresh.put("reopen", String.valueOf(accepts));
+    return refresh;
   }
 
   /**
@@ -334,6 +355,7 @@ public class AgendaEventClashAlertService {
     clash.put("link", eventPath(event.getId()));
     clash.put("otherTitle", StringUtils.defaultString(other.getSummary()));
     clash.put("otherStart", other.getStart().toInstant().toString());
+    clash.put("otherEnd", other.getEnd().toInstant().toString());
     clash.put("otherLink", eventPath(other.getId() > 0 ? other.getId() : other.getParentId()));
     return clash;
   }
