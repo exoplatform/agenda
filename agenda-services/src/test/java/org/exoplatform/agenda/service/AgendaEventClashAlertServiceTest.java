@@ -17,6 +17,7 @@
 package org.exoplatform.agenda.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -112,7 +113,7 @@ class AgendaEventClashAlertServiceTest {
    * by both meetings' ids in order, then her list keeping it. John, who
    * moved it, gets no clash, but his list, which retires his own. Mutants:
    * the mover warned, the mover's list not sent, back to back counted a
-   * clash, the keep-list not sent.
+   * clash, the keep-list not sent, the other meeting's end left out.
    *
    * @throws Exception never: the services declare it
    */
@@ -143,6 +144,8 @@ class AgendaEventClashAlertServiceTest {
     assertEquals("Review", clash.get("title"));
     assertEquals("Budget", clash.get("otherTitle"));
     assertEquals(START.toInstant().toString(), clash.get("start"));
+    assertEquals(START.plusHours(2).toInstant().toString(), clash.get("end"));
+    assertEquals(START.plusHours(3).toInstant().toString(), clash.get("otherEnd"));
     assertEquals("/portal/dw/agenda?eventId=10", clash.get("otherLink"));
     assertEquals("/portal/dw/agenda?eventId=20", clash.get("link"));
     Map<String, String> sync = broadcasts.get(1);
@@ -151,12 +154,41 @@ class AgendaEventClashAlertServiceTest {
   }
 
   /**
+   * John moves a meeting onto another one of his: he is not alerted, but an
+   * alert he already had on the two is open again. Mutants: the mover alerted;
+   * his clash left out, or not open again.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aClashMadeByTheirOwnMoveOnlyOpensTheMoversAlertAgain() throws Exception {
+    Event moved = event(20L, START, START.plusHours(2), "Review");
+    Event overlapping = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(2L, EventAttendeeResponse.ACCEPTED))));
+    user(2L, "john");
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 2L))
+                                                                                 .thenReturn(new ScheduleConflicts(List.of(conflict(moved,
+                                                                                                                                    overlapping)),
+                                                                                                                   false));
+
+    assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7)));
+
+    List<Map<String, String>> broadcasts = broadcasts(2);
+    assertEquals("john", broadcasts.get(0).get("user"));
+    assertEquals("event:10|event:20", broadcasts.get(0).get("refresh"));
+    assertNull(broadcasts.get(0).get("item"));
+    assertEquals("true", broadcasts.get(0).get("reopen"));
+    assertEquals("event:10|event:20", broadcasts.get(1).get("keep"));
+  }
+
+  /**
    * A move by John started Mary's answer over: she had accepted the moved
    * meeting before it, and still accepts the other one, so the clash is hers,
    * since the move, not she, took her answer back. A second move before she
    * answers finds no former answer: she gets no new clash, and keeps the one
    * that still stands. Mutants: the former answer not read; the clash of an
-   * attendee left to answer retired.
+   * attendee left to answer retired, or one they declined reopened.
    *
    * @throws Exception never: the services declare it
    */
@@ -177,11 +209,13 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(0, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of()));
     assertEquals(1, service.eventChanged(20L, 2L, START.plusHours(5), START.plusHours(7), Set.of(1L, 2L)));
 
-    List<Map<String, String>> broadcasts = broadcasts(5);
+    List<Map<String, String>> broadcasts = broadcasts(6);
     assertEquals("mary", broadcasts.get(0).get("user"));
-    assertEquals("event:10|event:20", broadcasts.get(0).get("keep"));
-    assertEquals("mary", broadcasts.get(2).get("user"));
-    assertEquals("event:10|event:20", broadcasts.get(2).get("item"));
+    assertEquals("event:10|event:20", broadcasts.get(0).get("refresh"));
+    assertEquals("false", broadcasts.get(0).get("reopen"));
+    assertEquals("event:10|event:20", broadcasts.get(1).get("keep"));
+    assertEquals("mary", broadcasts.get(3).get("user"));
+    assertEquals("event:10|event:20", broadcasts.get(3).get("item"));
   }
 
   /**
@@ -217,8 +251,9 @@ class AgendaEventClashAlertServiceTest {
   /**
    * A pair that already overlapped before the move, or a change that is not
    * a move, alerts no one, but the list keeps the clash, so its alert, if
-   * any, stands. Mutants: the former dates not compared, the kept
-   * clash left out of the list.
+   * any, stands, with the meetings' current dates. Mutants: the former dates
+   * not compared, the kept clash left out of the list or handed over as new,
+   * its dates not given.
    *
    * @throws Exception never: the services declare it
    */
@@ -237,8 +272,17 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(0, service.eventChanged(20L, 2L, START.plusMinutes(30), START.plusHours(2)));
     assertEquals(0, service.eventChanged(20L, 2L, null, null));
 
-    for (Map<String, String> sync : broadcasts(2)) {
-      assertEquals("event:10|event:20", sync.get("keep"));
+    List<Map<String, String>> broadcasts = broadcasts(4);
+    for (int change = 0; change < 2; change++) {
+      Map<String, String> refresh = broadcasts.get(2 * change);
+      assertEquals("mary", refresh.get("user"));
+      assertEquals("event:10|event:20", refresh.get("refresh"));
+      assertNull(refresh.get("item"));
+      assertEquals("true", refresh.get("reopen"));
+      assertEquals(START.toInstant().toString(), refresh.get("start"));
+      assertEquals(START.plusHours(2).toInstant().toString(), refresh.get("end"));
+      assertEquals(START.plusHours(3).toInstant().toString(), refresh.get("otherEnd"));
+      assertEquals("event:10|event:20", broadcasts.get(2 * change + 1).get("keep"));
     }
   }
 
