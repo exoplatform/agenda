@@ -53,7 +53,9 @@ import org.exoplatform.social.core.manager.IdentityManager;
  * lists the clashes of the meeting that still stand, so that EVA retires the
  * ones a move, a cancellation, a decline or a delete resolved: EVA checks
  * only that a clash is still to come before it sends it. A clash is handed
- * over only when a move made it, never for a pair that already overlapped.
+ * over as a new one only when a move made it. A pair that already overlapped
+ * and still does is handed over with its current dates, for the alert its
+ * user may already have, and alerts no one again.
  * The user who made the change, who just saw their own calendar, gets no new
  * clash. A series and its dates are not read: only a single meeting.
  */
