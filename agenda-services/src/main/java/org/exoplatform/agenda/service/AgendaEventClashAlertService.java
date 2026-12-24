@@ -227,7 +227,7 @@ public class AgendaEventClashAlertService {
           broadcast(clash);
           clashes++;
         } else {
-          broadcast(refresh(userName, clash));
+          broadcast(refresh(userName, clash, accepts));
         }
       }
     }
@@ -238,13 +238,16 @@ public class AgendaEventClashAlertService {
   /**
    * @param userName a user
    * @param clash a clash that still stands and is not new for the user
+   * @param accepts whether the user accepts the meeting: a clash they settled
+   *          by declining it is open again only then
    * @return the map that gives the user's alert on it, if any, the meetings'
    *         current dates, without alerting again
    */
-  private static Map<String, String> refresh(String userName, Map<String, String> clash) {
+  private static Map<String, String> refresh(String userName, Map<String, String> clash, boolean accepts) {
     Map<String, String> refresh = new HashMap<>(clash);
     refresh.put("user", userName);
     refresh.put("refresh", refresh.remove("item"));
+    refresh.put("reopen", String.valueOf(accepts));
     return refresh;
   }
 

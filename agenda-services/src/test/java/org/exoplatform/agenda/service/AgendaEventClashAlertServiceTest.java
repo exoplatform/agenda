@@ -159,7 +159,7 @@ class AgendaEventClashAlertServiceTest {
    * since the move, not she, took her answer back. A second move before she
    * answers finds no former answer: she gets no new clash, and keeps the one
    * that still stands. Mutants: the former answer not read; the clash of an
-   * attendee left to answer retired.
+   * attendee left to answer retired, or one they declined reopened.
    *
    * @throws Exception never: the services declare it
    */
@@ -183,6 +183,7 @@ class AgendaEventClashAlertServiceTest {
     List<Map<String, String>> broadcasts = broadcasts(6);
     assertEquals("mary", broadcasts.get(0).get("user"));
     assertEquals("event:10|event:20", broadcasts.get(0).get("refresh"));
+    assertEquals("false", broadcasts.get(0).get("reopen"));
     assertEquals("event:10|event:20", broadcasts.get(1).get("keep"));
     assertEquals("mary", broadcasts.get(3).get("user"));
     assertEquals("event:10|event:20", broadcasts.get(3).get("item"));
@@ -248,6 +249,7 @@ class AgendaEventClashAlertServiceTest {
       assertEquals("mary", refresh.get("user"));
       assertEquals("event:10|event:20", refresh.get("refresh"));
       assertNull(refresh.get("item"));
+      assertEquals("true", refresh.get("reopen"));
       assertEquals(START.toInstant().toString(), refresh.get("start"));
       assertEquals(START.plusHours(2).toInstant().toString(), refresh.get("end"));
       assertEquals(START.plusHours(3).toInstant().toString(), refresh.get("otherEnd"));
