@@ -334,6 +334,7 @@ public class AgendaEventClashAlertService {
     clash.put("link", eventPath(event.getId()));
     clash.put("otherTitle", StringUtils.defaultString(other.getSummary()));
     clash.put("otherStart", other.getStart().toInstant().toString());
+    clash.put("otherEnd", other.getEnd().toInstant().toString());
     clash.put("otherLink", eventPath(other.getId() > 0 ? other.getId() : other.getParentId()));
     return clash;
   }

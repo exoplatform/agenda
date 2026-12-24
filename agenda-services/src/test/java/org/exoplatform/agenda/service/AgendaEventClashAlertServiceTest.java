@@ -112,7 +112,7 @@ class AgendaEventClashAlertServiceTest {
    * by both meetings' ids in order, then her list keeping it. John, who
    * moved it, gets no clash, but his list, which retires his own. Mutants:
    * the mover warned, the mover's list not sent, back to back counted a
-   * clash, the keep-list not sent.
+   * clash, the keep-list not sent, the other meeting's end left out.
    *
    * @throws Exception never: the services declare it
    */
@@ -143,6 +143,8 @@ class AgendaEventClashAlertServiceTest {
     assertEquals("Review", clash.get("title"));
     assertEquals("Budget", clash.get("otherTitle"));
     assertEquals(START.toInstant().toString(), clash.get("start"));
+    assertEquals(START.plusHours(2).toInstant().toString(), clash.get("end"));
+    assertEquals(START.plusHours(3).toInstant().toString(), clash.get("otherEnd"));
     assertEquals("/portal/dw/agenda?eventId=10", clash.get("otherLink"));
     assertEquals("/portal/dw/agenda?eventId=20", clash.get("link"));
     Map<String, String> sync = broadcasts.get(1);
