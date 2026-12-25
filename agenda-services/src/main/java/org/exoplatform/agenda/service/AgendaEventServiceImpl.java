@@ -2955,8 +2955,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     boolean updateAllOccurrences = patch.updateAllOccurrences();
     Event originalEvent = event.clone();
 
-    Set<Entry<String, List<String>>> fieldsEntrySet = fields.entrySet();
-    for (Entry<String, List<String>> entry : fieldsEntrySet) {
+    // The zone comes first: a time given without an offset is read in it
+    List<Entry<String, List<String>>> fieldsEntries = new ArrayList<>(fields.entrySet());
+    fieldsEntries.sort(Comparator.comparing(entry -> !"timeZoneId".equals(entry.getKey())));
+    for (Entry<String, List<String>> entry : fieldsEntries) {
       String fieldName = entry.getKey();
       String fieldValue = null;
       List<String> fieldValues = entry.getValue();
@@ -5021,9 +5023,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
           throw new AgendaException(AgendaExceptionType.EVENT_START_DATE_MANDATORY);
         }
         ZonedDateTime startDate = event.isAllDay() ? AgendaDateUtils.parseAllDayDateToZonedDateTime(fieldValue)
-                                                   : AgendaDateUtils.parseRFC3339ToZonedDateTime(fieldValue,
-                                                                                                 event.getTimeZoneId(),
-                                                                                                 false);
+                                                   : AgendaDateUtils.parseEventTime(fieldValue, event.getTimeZoneId());
         event.setStart(startDate);
         break;
       case "end":
@@ -5031,9 +5031,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
           throw new AgendaException(AgendaExceptionType.EVENT_END_DATE_MANDATORY);
         }
         ZonedDateTime endDate = event.isAllDay() ? AgendaDateUtils.parseAllDayDateToZonedDateTime(fieldValue)
-                                                 : AgendaDateUtils.parseRFC3339ToZonedDateTime(fieldValue,
-                                                                                               event.getTimeZoneId(),
-                                                                                               false);
+                                                 : AgendaDateUtils.parseEventTime(fieldValue, event.getTimeZoneId());
         event.setEnd(endDate);
         break;
       case "allDay":

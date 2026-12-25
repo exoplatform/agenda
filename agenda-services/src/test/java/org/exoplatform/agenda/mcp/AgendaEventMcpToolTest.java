@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -792,6 +793,36 @@ class AgendaEventMcpToolTest {
                                       eq(false),
                                       eq(USER_IDENTITY_ID));
     verify(agendaEventService, never()).updateEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), anyLong());
+  }
+
+  /** A new time keeps the offset it is given with; without one, it is UTC, as the tool says. */
+  @Test
+  void updateAgendaEventPassesTheOffsetOfItsTimes() throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    Event existing = buildEvent(EVENT_ID, CALENDAR_ID, START, END, EventStatus.CONFIRMED);
+    when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(existing);
+
+    tool.updateAgendaEvent(EVENT_ID,
+                           null,
+                           null,
+                           null,
+                           "2026-12-28T21:00:00+09:00",
+                           "2026-12-28T13:00:00",
+                           null,
+                           null,
+                           null,
+                           null,
+                           null);
+
+    verify(agendaEventService).updateEventFields(EVENT_ID,
+                                                 Map.of("start",
+                                                        Collections.singletonList("2026-12-28T21:00:00+09:00"),
+                                                        "end",
+                                                        Collections.singletonList("2026-12-28T13:00:00Z")),
+                                                 false,
+                                                 false,
+                                                 USER_IDENTITY_ID);
   }
 
   @Test
