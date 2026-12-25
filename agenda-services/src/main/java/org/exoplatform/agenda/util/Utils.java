@@ -24,6 +24,7 @@ import java.text.MessageFormat;
 import java.time.*;
 import java.util.*;
 import java.util.Date;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -74,6 +75,8 @@ import org.exoplatform.social.metadata.model.MetadataKey;
 import org.exoplatform.social.metadata.model.MetadataType;
 
 public class Utils {
+
+  private static final int MAX_IDS_PER_QUERY = 1000;
 
   /**
    * Message code of the refusal of a web conference link
@@ -742,6 +745,25 @@ public class Utils {
   public static List<String> getSpaceMembersBySpaceName(String spaceName, SpaceService spaceService) {
     String[] members = spaceService.getSpaceByPrettyName(spaceName).getMembers();
     return Arrays.asList(members);
+  }
+
+  /**
+   * Reads the rows of many identifiers by slices of
+   * {@value #MAX_IDS_PER_QUERY}, since a database driver bounds the parameters
+   * of a statement.
+   *
+   * @param <T> row type
+   * @param ids identifiers, none of them read for an empty collection
+   * @param read the read of one slice
+   * @return the rows of all the slices
+   */
+  public static <T> List<T> readBySlices(Collection<Long> ids, Function<List<Long>, List<T>> read) {
+    List<Long> distinctIds = ids.stream().distinct().toList();
+    List<T> rows = new ArrayList<>();
+    for (int from = 0; from < distinctIds.size(); from += MAX_IDS_PER_QUERY) {
+      rows.addAll(read.apply(distinctIds.subList(from, Math.min(from + MAX_IDS_PER_QUERY, distinctIds.size()))));
+    }
+    return rows;
   }
 
   public static boolean isEventAttendee(IdentityManager identityManager,

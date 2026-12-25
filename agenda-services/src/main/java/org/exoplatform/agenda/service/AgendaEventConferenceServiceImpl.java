@@ -94,4 +94,17 @@ public class AgendaEventConferenceServiceImpl implements AgendaEventConferenceSe
                             .collect(Collectors.toList());
   }
 
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public Map<Long, List<EventConference>> getEventConferencesByEventIds(Collection<Long> eventIds) {
+    Map<Long, List<EventConference>> conferences = conferenceStorage.getEventConferencesByEventIds(eventIds);
+    // the same links are withheld as on a read of one event
+    conferences.replaceAll((eventId, list) -> list.stream()
+                                                  .filter(conference -> !Utils.isScriptUrl(conference.getUrl()))
+                                                  .collect(Collectors.toList()));
+    return conferences;
+  }
+
 }

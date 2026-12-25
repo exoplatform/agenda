@@ -123,4 +123,18 @@ public class EventAttendeeDAO extends GenericDAOJPAImpl<EventAttendeeEntity, Lon
     return result == null ? Collections.emptyList() : result;
   }
 
+  /**
+   * Reads the attendee rows of several events in one statement.
+   *
+   * @param eventIds event identifiers, not empty
+   * @return the rows of these events, by attendee identity, then by row
+   */
+  public List<EventAttendeeEntity> getEventAttendeesByEventIds(Collection<Long> eventIds) {
+    TypedQuery<EventAttendeeEntity> query =
+                                          getEntityManager().createQuery("SELECT a FROM AgendaEventAttendee a WHERE a.event.id IN (:eventIds) ORDER BY a.identityId, a.id",
+                                                                         EventAttendeeEntity.class);
+    query.setParameter("eventIds", eventIds);
+    return query.getResultList();
+  }
+
 }

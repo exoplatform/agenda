@@ -78,7 +78,7 @@ class AgendaEventRestListingTest {
     Identity user = Mockito.mock(Identity.class);
     when(user.getId()).thenReturn(String.valueOf(USER));
     when(identityManager.getOrCreateIdentity(OrganizationIdentityProvider.NAME, "john")).thenReturn(user);
-    when(agendaEventService.getEvents(any(EventFilter.class), any(ZoneId.class), anyLong())).thenReturn(List.of());
+    when(agendaEventService.getEvents(any(EventFilter.class), any(ZoneId.class), anyLong(), any())).thenReturn(List.of());
     rest = new AgendaEventRest(identityManager,
                                null,
                                Mockito.mock(AgendaCalendarService.class),
@@ -136,7 +136,7 @@ class AgendaEventRestListingTest {
 
   private EventFilter filterPassed() throws Exception {
     ArgumentCaptor<EventFilter> filter = ArgumentCaptor.forClass(EventFilter.class);
-    verify(agendaEventService).getEvents(filter.capture(), eq(ZoneId.of("UTC")), eq(USER));
+    verify(agendaEventService).getEvents(filter.capture(), eq(ZoneId.of("UTC")), eq(USER), any());
     return filter.getValue();
   }
 }

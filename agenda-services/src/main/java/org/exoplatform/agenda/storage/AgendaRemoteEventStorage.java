@@ -1,9 +1,14 @@
 package org.exoplatform.agenda.storage;
 
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.agenda.dao.RemoteEventDAO;
@@ -13,8 +18,13 @@ import org.exoplatform.agenda.entity.RemoteProviderEntity;
 import org.exoplatform.agenda.model.RemoteEvent;
 import org.exoplatform.agenda.model.RemoteProvider;
 import org.exoplatform.agenda.util.EntityMapper;
+import org.exoplatform.agenda.util.Utils;
+import org.exoplatform.services.log.ExoLogger;
+import org.exoplatform.services.log.Log;
 
 public class AgendaRemoteEventStorage {
+
+  private static final Log  LOG = ExoLogger.getLogger(AgendaRemoteEventStorage.class);
 
   private RemoteProviderDAO remoteProviderDAO;
 
@@ -110,6 +120,38 @@ public class AgendaRemoteEventStorage {
     }
     RemoteProviderEntity remoteProviderEntity = remoteProviderDAO.find(remoteEventEntity.getRemoteProviderId());
     return EntityMapper.fromEntity(remoteEventEntity, remoteProviderEntity);
+  }
+
+  /**
+   * Reads the remote events one user holds for several events, in one statement
+   * per 1,000 events, each provider read once.
+   *
+   * @param eventIds event identifiers
+   * @param userIdentityId identity identifier of the user
+   * @return one entry per requested event, <code>null</code> for an event with
+   *         no remote event; no statement is sent for no identifier
+   */
+  public Map<Long, RemoteEvent> findRemoteEventsByEventIds(Collection<Long> eventIds, long userIdentityId) {
+    Map<Long, RemoteEvent> result = new HashMap<>();
+    if (CollectionUtils.isEmpty(eventIds)) {
+      return result;
+    }
+    eventIds.forEach(eventId -> result.put(eventId, null));
+    Map<Long, RemoteProviderEntity> providers = new HashMap<>();
+    Function<List<Long>, List<RemoteEventEntity>> readSlice =
+        ids -> remoteEventDAO.findRemoteEventsByEventIds(ids, userIdentityId);
+    List<RemoteEventEntity> remoteEventEntities = Utils.readBySlices(eventIds, readSlice);
+    for (RemoteEventEntity remoteEventEntity : remoteEventEntities) {
+      long eventId = remoteEventEntity.getEventId();
+      if (result.get(eventId) != null) {
+        LOG.warn("More than one result is returned for remote events for event {} and user {}", eventId, userIdentityId);
+        continue;
+      }
+      RemoteProviderEntity remoteProviderEntity = providers.computeIfAbsent(remoteEventEntity.getRemoteProviderId(),
+                                                                            remoteProviderDAO::find);
+      result.put(eventId, EntityMapper.fromEntity(remoteEventEntity, remoteProviderEntity));
+    }
+    return result;
   }
 
   public RemoteProviderEntity getRemoteProviderFromEvent(RemoteEvent remoteEvent) {

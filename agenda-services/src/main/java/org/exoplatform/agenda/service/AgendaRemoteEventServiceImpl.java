@@ -1,6 +1,8 @@
 package org.exoplatform.agenda.service;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -167,6 +169,14 @@ public class AgendaRemoteEventServiceImpl implements AgendaRemoteEventService {
   @Override
   public RemoteEvent findRemoteEvent(long eventId, long userIdentityId) {
     return remoteEventStorage.findRemoteEvent(eventId, userIdentityId);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public Map<Long, RemoteEvent> findRemoteEventsByEventIds(Collection<Long> eventIds, long userIdentityId) {
+    return remoteEventStorage.findRemoteEventsByEventIds(eventIds, userIdentityId);
   }
 
   /**

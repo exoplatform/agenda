@@ -66,6 +66,27 @@ public interface AgendaEventService {
                         long userIdentityId) throws IllegalAccessException;
 
   /**
+   * As {@link #getEvents(EventFilter, ZoneId, long)}, handing back the
+   * attendees read to compute the events' permissions, so that a caller which
+   * shows them does not read them again.
+   *
+   * @param eventFilter filter criteria
+   * @param userTimeZone time zone of the user
+   * @param userIdentityId identity identifier of the user
+   * @param attendeesByEventId filled with the attendees of each returned event
+   *          that is not masked ({@code Event.isMasked()}), keyed by the event
+   *          identifier, or by the series identifier for a computed
+   *          occurrence; a masked event has no entry
+   * @return the events the filter matches
+   * @throws IllegalAccessException when the user may not read what the filter
+   *           names
+   */
+  List<Event> getEvents(EventFilter eventFilter,
+                        ZoneId userTimeZone,
+                        long userIdentityId,
+                        Map<Long, EventAttendeeList> attendeesByEventId) throws IllegalAccessException;
+
+  /**
    * Retrieve parent recurrent events switch event filter.
    * 
    * @param start start of period of events to retrieve

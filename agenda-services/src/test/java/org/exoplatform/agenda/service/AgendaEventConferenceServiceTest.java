@@ -26,6 +26,7 @@ import org.junit.Test;
 
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventConference;
+import org.exoplatform.agenda.storage.AgendaEventConferenceStorage;
 
 public class AgendaEventConferenceServiceTest extends BaseAgendaEventTest {
 
@@ -94,6 +95,26 @@ public class AgendaEventConferenceServiceTest extends BaseAgendaEventTest {
     assertEquals(eventConferenceToStore.getPhone(), eventConference.getPhone());
     assertEquals(eventConferenceToStore.getType(), eventConference.getType());
     assertEquals(eventConferenceToStore.getUrl(), eventConference.getUrl());
+  }
+
+  @Test
+  public void testGetEventConferencesByEventIdsReturnsTheHttpsLink() throws Exception { // NOSONAR
+    ZonedDateTime start = ZonedDateTime.now().withNano(0);
+    Event event = newEventInstance(start, start, true);
+    event = createEvent(event.clone(), Long.parseLong(testuser1Identity.getId()), testuser1Identity);
+    long eventId = event.getId();
+    agendaEventConferenceService.saveEventConferences(eventId, Collections.emptyList());
+    AgendaEventConferenceStorage storage = container.getComponentInstanceOfType(AgendaEventConferenceStorage.class);
+    storage.saveEventConference(new EventConference(0, eventId, "web", "javascript:alert(1)", null, null, null));
+    storage.saveEventConference(new EventConference(0, eventId, "web", "https://meet.example.com/room", null, null, null));
+
+    List<String> urls = agendaEventConferenceService.getEventConferencesByEventIds(List.of(eventId))
+                                                    .get(eventId)
+                                                    .stream()
+                                                    .map(EventConference::getUrl)
+                                                    .toList();
+
+    assertEquals(List.of("https://meet.example.com/room"), urls);
   }
 
 }

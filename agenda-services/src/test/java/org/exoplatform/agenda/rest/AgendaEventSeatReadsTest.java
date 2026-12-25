@@ -106,7 +106,13 @@ public class AgendaEventSeatReadsTest extends BaseAgendaEventTest {
     EventEntity listed = entityOf(series, dates.get(0), "conferences");
     Map<Long, EventAttendeeList> attendeesBySeries = new HashMap<>();
     attendeesBySeries.put(series.getId(), agendaEventAttendeeService.getEventAttendees(series.getId()));
-    RestUtils.fillAttendees(identityManager, agendaEventAttendeeService, listed, dates.get(0), attendeesBySeries, 0);
+    RestUtils.fillAttendees(identityManager,
+                            agendaEventAttendeeService,
+                            listed,
+                            dates.get(0),
+                            attendeesBySeries,
+                            0,
+                            Map.of());
     assertEquals(List.of(), identitiesOf(listed));
   }
 

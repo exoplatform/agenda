@@ -305,6 +305,14 @@ public class AgendaEventAttendeeServiceImpl implements AgendaEventAttendeeServic
    * {@inheritDoc}
    */
   @Override
+  public Map<Long, EventAttendeeList> getEventAttendeesByEventIds(Collection<Long> eventIds) {
+    return attendeeStorage.getEventAttendeesByEventIds(eventIds);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
   public EventAttendeeList getEventAttendees(long eventId, EventAttendeeResponse... responses) {
     return attendeeStorage.getEventAttendees(eventId, responses);
   }
