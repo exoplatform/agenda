@@ -710,10 +710,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
         fieldsToUpdate.put("location", Collections.singletonList(location));
       }
       if (start != null) {
-        fieldsToUpdate.put("start", Collections.singletonList(start));
+        fieldsToUpdate.put("start", Collections.singletonList(AgendaDateUtils.withOffset(start)));
       }
       if (end != null) {
-        fieldsToUpdate.put("end", Collections.singletonList(end));
+        fieldsToUpdate.put("end", Collections.singletonList(AgendaDateUtils.withOffset(end)));
       }
       if (!fieldsToUpdate.isEmpty()) {
         agendaEventService.updateEventFields(eventId, fieldsToUpdate, false, false, userIdentityId);
