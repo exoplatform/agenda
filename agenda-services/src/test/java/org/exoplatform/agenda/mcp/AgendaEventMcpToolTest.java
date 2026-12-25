@@ -244,7 +244,8 @@ class AgendaEventMcpToolTest {
 
   @Test
   void getAgendaEventsReturnsEmptyCollection() throws Exception {
-    when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(Collections.emptyList());
+    when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID), any()))
+                                                                                             .thenReturn(Collections.emptyList());
 
     AgendaEventCollectionModel model = tool.getAgendaEvents(null, null, null, null);
 
