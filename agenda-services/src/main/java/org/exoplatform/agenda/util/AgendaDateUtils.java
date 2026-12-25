@@ -75,6 +75,38 @@ public class AgendaDateUtils {
     }
   }
 
+  /**
+   * Reads the time a change gives to an event. One given with its offset is that
+   * moment, unlike with {@link #parseRFC3339ToZonedDateTime(String, ZoneId, boolean)},
+   * which either drops the offset or takes a short « Z » for the zone given.
+   *
+   * @param dateString a date and time, with or without an offset, null or blank
+   *          for none
+   * @param zoneId the zone of the event, which a time without an offset is read
+   *          in
+   * @return that moment in the event's zone, null for none
+   */
+  public static ZonedDateTime parseEventTime(String dateString, ZoneId zoneId) {
+    if (StringUtils.isBlank(dateString)) {
+      return null;
+    }
+    TemporalAccessor time = RFC_3339_FORMATTER.parseBest(dateString, ZonedDateTime::from, LocalDateTime::from);
+    return time instanceof ZonedDateTime moment ? moment.withZoneSameInstant(zoneId) : ((LocalDateTime) time).atZone(zoneId);
+  }
+
+  /**
+   * @param dateString a date and time, with or without an offset, null or blank
+   *          for none
+   * @return it as given, the offset of UTC added when it has none
+   */
+  public static String withOffset(String dateString) {
+    if (StringUtils.isBlank(dateString)) {
+      return dateString;
+    }
+    TemporalAccessor time = RFC_3339_FORMATTER.parseBest(dateString, ZonedDateTime::from, LocalDateTime::from);
+    return time instanceof ZonedDateTime ? dateString : dateString + "Z";
+  }
+
   public static String toRFC3339Date(ZonedDateTime zonedDateTime) {
     if (zonedDateTime == null) {
       return null;
