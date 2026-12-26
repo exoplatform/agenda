@@ -25,6 +25,7 @@ import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.entity.CalendarEntity;
 import org.exoplatform.agenda.entity.EventEntity;
+import org.exoplatform.agenda.model.PendingEventCalendar;
 import org.exoplatform.commons.api.persistence.ExoTransactional;
 import org.exoplatform.commons.persistence.impl.GenericDAOJPAImpl;
 
@@ -346,12 +347,48 @@ public class EventDAO extends GenericDAOJPAImpl<EventEntity, Long> {
                               : resultList.stream().map(tuple -> tuple.get(0, Long.class)).collect(Collectors.toList());
   }
 
-  public List<Long> getUserEventCalenderIds(Long userIdentityId) {
-    TypedQuery<Tuple> query = getEntityManager().createNamedQuery("AgendaEvent.getUserEventCalenderIds", Tuple.class);
+  /**
+   * The calendars holding pending events of a user, each with the number of
+   * these events: confirmed events not ended, waiting for the answer of the
+   * user or of one of their spaces, that the user has not answered themselves.
+   * The calendars are those of the events, whoever owns them: the caller chooses
+   * which of them count.
+   *
+   * @param userIdentityId identity identifier of the user
+   * @param attendeeIds identity identifiers of the user and of their spaces
+   * @param fromDate events ended at this date are not pending
+   * @return one item per calendar, possibly none
+   */
+  public List<PendingEventCalendar> getPendingEventCalendars(Long userIdentityId, List<Long> attendeeIds, Date fromDate) {
+    TypedQuery<Tuple> query = getEntityManager().createNamedQuery("AgendaEvent.getPendingEventCalendars", Tuple.class);
+    query.setParameter("status", EventStatus.CONFIRMED);
+    query.setParameter("response", EventAttendeeResponse.NEEDS_ACTION);
     query.setParameter("userIdentityId", userIdentityId);
-    List<Tuple> resultList = query.getResultList();
-    return resultList == null ? Collections.emptyList()
-                              : resultList.stream().map(tuple -> tuple.get(0, Long.class)).collect(Collectors.toList());
+    query.setParameter("attendeeIds", attendeeIds);
+    query.setParameter("date", fromDate);
+    return query.getResultList()
+                .stream()
+                .map(tuple -> new PendingEventCalendar(tuple.get(0, Long.class),
+                                                       tuple.get(1, Long.class),
+                                                       tuple.get(2, Boolean.class),
+                                                       tuple.get(3, Long.class),
+                                                       tuple.get(4, Number.class).intValue() == 1))
+                .toList();
+  }
+
+  /**
+   * The calendars, among the given ones, which hold an event the user is an
+   * attendee of, whatever its date, its status and the answer.
+   *
+   * @param userIdentityId identity identifier of the user
+   * @param calendarIds identifiers of the calendars to look in, not empty
+   * @return the calendar identifiers, possibly empty
+   */
+  public List<Long> getAttendedCalendarIds(Long userIdentityId, List<Long> calendarIds) {
+    TypedQuery<Long> query = getEntityManager().createNamedQuery("AgendaEvent.getAttendedCalendarIds", Long.class);
+    query.setParameter("userIdentityId", userIdentityId);
+    query.setParameter("calendarIds", calendarIds);
+    return query.getResultList();
   }
 
   public List<Long> getPendingEventIds(Long userIdentityId,
@@ -380,25 +417,6 @@ public class EventDAO extends GenericDAOJPAImpl<EventEntity, Long> {
     List<Tuple> resultList = query.getResultList();
     return resultList == null ? Collections.emptyList()
                               : resultList.stream().map(tuple -> tuple.get(0, Long.class)).collect(Collectors.toList());
-  }
-
-  public Long countPendingEvents(Long userIdentityId,
-                                 List<Long> attendeeIds,
-                                 List<Long> calenderIds,
-                                 Date fromDate) {
-    TypedQuery<Long> query = getEntityManager().createNamedQuery("AgendaEvent.countPendingEvents", Long.class);
-    query.setParameter("status", EventStatus.CONFIRMED);
-    query.setParameter("response", EventAttendeeResponse.NEEDS_ACTION);
-    query.setParameter("userIdentityId", userIdentityId);
-    query.setParameter("attendeeIds", attendeeIds);
-    query.setParameter("calenderIds", calenderIds);
-    query.setParameter("date", fromDate);
-    try {
-      Long count = query.getSingleResult();
-      return count == null ? 0l : count.longValue();
-    } catch (NoResultException e) {
-      return 0l;
-    }
   }
 
   public List<Long> getPendingEventIdsByOwnerIds(Long userIdentityId,
