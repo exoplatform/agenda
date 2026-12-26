@@ -20,21 +20,29 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventAvailability;
+import org.exoplatform.agenda.constant.EventStatus;
+import org.exoplatform.agenda.job.DailyReminderComputingJob;
 import org.exoplatform.agenda.model.AgendaEventModification;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
@@ -147,6 +155,7 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
                                           long moverId,
                                           long attendeeId) throws Exception { // NOSONAR
     assertNotNull("the move broadcast its modification", modification);
+    assertEquals(moverId, modification.getModifierId());
     long deadline = System.currentTimeMillis() + WAIT_MILLIS;
     // The reset runs synchronously in the update; the bounded wait is only a
     // guard against a listener made asynchronous
@@ -164,6 +173,247 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     assertTrue("the update recorded who had accepted before the reset",
                modification.getFormerAcceptedIdentityIds().contains(attendeeId));
 
+    List<Map<String, String>> candidates = handedOver(modification);
+
+    // The maps with an item are the clashes; the others only retire the ones
+    // that no longer stand
+    List<Map<String, String>> clashes = new ArrayList<>();
+    for (Map<String, String> candidate : candidates) {
+      if (candidate.get("item") != null) {
+        clashes.add(candidate);
+      }
+    }
+    assertEquals("one clash is handed over: " + clashes, 1, clashes.size());
+    Map<String, String> clash = clashes.get(0);
+    assertEquals("MEETING_CLASH", clash.get("kind"));
+    assertEquals(testuser2Identity.getRemoteId(), clash.get("user"));
+    assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meetingA), AgendaEventClashAlertService.eventKey(meetingB)),
+                 Set.of(clash.get("item").split("\\|")));
+    for (Map<String, String> candidate : clashes) {
+      assertTrue("the mover is not warned of a clash he made", !testuser1Identity.getRemoteId().equals(candidate.get("user")));
+    }
+  }
+
+  /**
+   * One date of a series, stored by the reminder job before anyone changes it,
+   * is moved onto another meeting, moved away and cancelled, as the calendar
+   * does it. Its key is the one it had before the job stored it, so the clash
+   * is named by it, then retired; the next date of the series is never named.
+   * <p>
+   * Mutants: a date of a series skipped; its key read from its row's id.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testDateStoredByTheReminderJobIsMovedThenCancelled() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = ZonedDateTime.now(ZoneOffset.UTC).plusDays(1).withHour(10).withMinute(0).withSecond(0).withNano(0);
+    Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(day.plusHours(4), day.plusHours(5), false, ZoneId.of("UTC"), moverId, attendeeId);
+    List<Event> dates = computedDates(series, day, day.plusDays(1));
+    assertEquals(2, dates.size());
+    String dateKey = AgendaEventClashAlertService.eventKey(dates.get(0));
+    String nextDateKey = AgendaEventClashAlertService.eventKey(dates.get(1));
+
+    new DailyReminderComputingJob().execute(null);
+
+    Event stored = agendaEventStorage.findExceptionalOccurrence(series, dates.get(0).getOccurrence().getId());
+    assertNotNull("the job stored the date", stored);
+    assertEquals(dateKey, AgendaEventClashAlertService.eventKey(stored));
+
+    List<Map<String, String>> onto = handedOver(change(stored, datesOf(stored, day.plusMinutes(30)), moverId));
+    List<Map<String, String>> clashes = onto.stream().filter(candidate -> candidate.get("item") != null).toList();
+    assertEquals("one clash is handed over: " + onto, 1, clashes.size());
+    assertEquals(testuser2Identity.getRemoteId(), clashes.get(0).get("user"));
+    assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meeting), dateKey), Set.of(clashes.get(0).get("item").split("\\|")));
+    assertEquals(clashes.get(0).get("item"), keptBy(onto, dateKey));
+
+    List<Map<String, String>> away = handedOver(change(stored, datesOf(stored, day.plusHours(6)), moverId));
+    assertEquals("", keptBy(away, dateKey));
+
+    List<Map<String, String>> cancelled = handedOver(change(stored,
+                                                            Map.of("status", List.of(EventStatus.CANCELLED.name())),
+                                                            moverId));
+    assertEquals("", keptBy(cancelled, dateKey));
+
+    for (List<Map<String, String>> candidates : List.of(onto, away, cancelled)) {
+      assertTrue("the next date is not named: " + candidates,
+                 candidates.stream().noneMatch(candidate -> candidate.values().stream().anyMatch(value -> value.contains(nextDateKey))));
+    }
+  }
+
+  /**
+   * One date of a series that has no row yet, saved at other dates as the form
+   * does it: the clash is named by the key the date had before.
+   * <p>
+   * Mutants: as for the date the reminder job stored.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testDateWithNoRowMovedByTheFormIsRead() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = ZonedDateTime.now(ZoneOffset.UTC).plusDays(1).withHour(10).withMinute(0).withSecond(0).withNano(0);
+    Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(day.plusHours(4), day.plusHours(5), false, ZoneId.of("UTC"), moverId, attendeeId);
+    Event date = computedDates(series, day, day).get(0);
+    String dateKey = AgendaEventClashAlertService.eventKey(date);
+
+    date.setStart(day.plusMinutes(30));
+    date.setEnd(day.plusMinutes(90));
+    eventUpdateReference.set(null);
+    Event saved = agendaEventService.createEvent(date, List.of(), List.of(), List.of(), null, null, false, moverId);
+
+    assertTrue("the date has a row", saved.getId() > 0);
+    assertNotNull("the save broadcast an update", eventUpdateReference.get());
+    assertEquals(saved.getId(), eventUpdateReference.get().getEventId());
+    List<Map<String, String>> candidates = handedOver(eventUpdateReference.get());
+    List<Map<String, String>> clashes = candidates.stream().filter(candidate -> candidate.get("item") != null).toList();
+    assertEquals("one clash is handed over: " + candidates, 1, clashes.size());
+    assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meeting), dateKey), Set.of(clashes.get(0).get("item").split("\\|")));
+  }
+
+  /**
+   * One date of a series that clashes where the series puts it, moved away and
+   * back once the attendee accepted it again: the clash is retired, then handed
+   * over again under the same key. The attendee's decline of that date alone
+   * retires it.
+   * <p>
+   * Mutants: a date of a series skipped on a change, or on an answer.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testDateMovedBackThenDeclined() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = ZonedDateTime.now(ZoneOffset.UTC).plusDays(1).withHour(10).withMinute(0).withSecond(0).withNano(0);
+    Event meeting = createAcceptedMeeting("Meeting A", day.plusMinutes(30), day.plusMinutes(90), moverId, attendeeId);
+    Event series = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
+    Event date = computedDates(series, day, day).get(0);
+    String dateKey = AgendaEventClashAlertService.eventKey(date);
+    Event stored = agendaEventService.saveEventExceptionalOccurrence(series.getId(), date.getOccurrence().getId());
+
+    List<Map<String, String>> away = handedOver(change(stored, datesOf(stored, day.plusHours(6)), moverId));
+    assertEquals("", keptBy(away, dateKey));
+
+    agendaEventAttendeeService.sendEventResponse(stored.getId(), attendeeId, EventAttendeeResponse.ACCEPTED);
+    List<Map<String, String>> back = handedOver(change(stored, datesOf(stored, day), moverId));
+    List<Map<String, String>> clashes = back.stream().filter(candidate -> candidate.get("item") != null).toList();
+    assertEquals("one clash is handed over: " + back, 1, clashes.size());
+    assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meeting), dateKey), Set.of(clashes.get(0).get("item").split("\\|")));
+    assertEquals(clashes.get(0).get("item"), keptBy(back, dateKey));
+
+    agendaEventAttendeeService.sendEventResponse(stored.getId(), attendeeId, EventAttendeeResponse.DECLINED);
+    List<Map<String, String>> declined = handedOver(clashService -> clashService.attendeeAnswered(stored.getId(), attendeeId));
+    assertEquals("", keptBy(declined, dateKey));
+  }
+
+  /**
+   * An all-day date with no row, moved by the form onto the day of another
+   * meeting, its identifier posted past midnight, as the series gives it on a
+   * day whose midnight the zone skips: the row keeps midnight, and the clash is
+   * named by the key the date had before.
+   * <p>
+   * Mutant: the posted identifier written over the row's.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testAllDayDateMovedByTheFormKeepsItsKey() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZoneId zone = ZoneId.of("America/New_York");
+    LocalDate firstDay = LocalDate.now(ZoneOffset.UTC).plusDays(2);
+    LocalDate otherDay = firstDay.plusDays(5);
+    ZonedDateTime meetingStart = otherDay.atTime(10, 0).atZone(ZoneOffset.UTC);
+    Event meeting = createAcceptedMeeting("Meeting A", meetingStart, meetingStart.plusHours(1), moverId, attendeeId);
+    ZonedDateTime start = firstDay.atStartOfDay(zone);
+    Event series = createAcceptedSeries(start, start, true, zone, moverId, attendeeId);
+    Event date = computedDates(series, start, start).get(0);
+    String dateKey = AgendaEventClashAlertService.eventKey(date);
+
+    date.getOccurrence().setId(date.getOccurrence().getId().plusHours(1));
+    date.setStart(otherDay.atStartOfDay(zone));
+    date.setEnd(otherDay.atStartOfDay(zone));
+    eventUpdateReference.set(null);
+    Event saved = agendaEventService.createEvent(date, List.of(), List.of(), List.of(), null, null, false, moverId);
+
+    assertEquals(dateKey, AgendaEventClashAlertService.eventKey(agendaEventService.getEventById(saved.getId())));
+    assertNotNull("the save broadcast an update", eventUpdateReference.get());
+    List<Map<String, String>> candidates = handedOver(eventUpdateReference.get());
+    List<Map<String, String>> clashes = candidates.stream().filter(candidate -> candidate.get("item") != null).toList();
+    assertEquals("one clash is handed over: " + candidates, 1, clashes.size());
+    assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meeting), dateKey), Set.of(clashes.get(0).get("item").split("\\|")));
+  }
+
+  /**
+   * An all-day date west and east of UTC, and a timed one on each side of the
+   * change to summer time, have the same key before and after they have a row.
+   * <p>
+   * Mutant: the key read from the date's start.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testDateKeepsItsKeyOnceStored() throws Exception { // NOSONAR
+    LocalDate summerTime = LocalDate.of(LocalDate.now().getYear() + 1, 3, 31).with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+    assertKeysKeptOnceStored(summerTime.minusDays(1), true, ZoneId.of("America/New_York"));
+    assertKeysKeptOnceStored(summerTime.minusDays(1), true, ZoneId.of("Asia/Tokyo"));
+    assertKeysKeptOnceStored(summerTime.minusDays(1), false, ZoneId.of("Europe/Paris"));
+  }
+
+  /**
+   * Checks that each of three daily dates has the same key computed from its
+   * series and read from its row, and that no two dates share one.
+   *
+   * @param firstDay the first date
+   * @param allDay whether the series is all-day; at 9:00 otherwise
+   * @param zone the series' zone
+   * @throws Exception when a write fails unexpectedly
+   */
+  private void assertKeysKeptOnceStored(LocalDate firstDay, boolean allDay, ZoneId zone) throws Exception { // NOSONAR
+    long creatorId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime start = allDay ? firstDay.atStartOfDay(zone) : firstDay.atTime(9, 0).atZone(zone);
+    Event series = createAcceptedSeries(start, allDay ? start : start.plusHours(1), allDay, zone, creatorId, attendeeId);
+    List<Event> dates = computedDates(series, start, start.plusDays(2));
+    assertEquals(3, dates.size());
+    Set<String> keys = new HashSet<>();
+    for (Event date : dates) {
+      String key = AgendaEventClashAlertService.eventKey(date);
+      Event saved = agendaEventService.saveEventExceptionalOccurrence(series.getId(), date.getOccurrence().getId());
+      Event stored = agendaEventService.getEventById(saved.getId());
+      assertEquals(zone + ", all-day " + allDay, key, AgendaEventClashAlertService.eventKey(stored));
+      keys.add(key);
+    }
+    assertEquals(3, keys.size());
+  }
+
+  /**
+   * Hands a change to a clash service built with the container's services, as
+   * the listener does.
+   *
+   * @param modification the change, as broadcast
+   * @return the maps the service handed over, in order
+   */
+  private List<Map<String, String>> handedOver(AgendaEventModification modification) {
+    boolean moved = modification.hasModifiedDate();
+    return handedOver(clashService -> clashService.eventChanged(modification.getEventId(),
+                                                                modification.getModifierId(),
+                                                                moved ? modification.getFormerStart() : null,
+                                                                moved ? modification.getFormerEnd() : null,
+                                                                moved ? modification.getFormerAcceptedIdentityIds() : null));
+  }
+
+  /**
+   * @param call what is asked of a clash service built with the container's
+   *          services
+   * @return the maps the service handed over, in order
+   */
+  private List<Map<String, String>> handedOver(Consumer<AgendaEventClashAlertService> call) {
     AgendaEventClashAlertService clashService = new AgendaEventClashAlertService();
     ReflectionTestUtils.setField(clashService, "eventService", agendaEventService);
     ReflectionTestUtils.setField(clashService, "attendeeService", agendaEventAttendeeService);
@@ -185,32 +435,99 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
                                   }
                                 });
     try {
-      clashService.eventChanged(meetingB.getId(),
-                                moverId,
-                                modification.getFormerStart(),
-                                modification.getFormerEnd(),
-                                modification.getFormerAcceptedIdentityIds());
+      call.accept(clashService);
     } finally {
       collecting.set(false);
     }
+    return candidates;
+  }
 
-    // The maps with an item are the clashes; the others only retire the ones
-    // that no longer stand
-    List<Map<String, String>> clashes = new ArrayList<>();
-    for (Map<String, String> candidate : candidates) {
-      if (candidate.get("item") != null) {
-        clashes.add(candidate);
-      }
-    }
-    assertEquals("one clash is handed over: " + clashes, 1, clashes.size());
-    Map<String, String> clash = clashes.get(0);
-    assertEquals("MEETING_CLASH", clash.get("kind"));
-    assertEquals(testuser2Identity.getRemoteId(), clash.get("user"));
-    assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meetingA), AgendaEventClashAlertService.eventKey(meetingB)),
-                 Set.of(clash.get("item").split("\\|")));
-    for (Map<String, String> candidate : clashes) {
-      assertTrue("the mover is not warned of a clash he made", !testuser1Identity.getRemoteId().equals(candidate.get("user")));
-    }
+  /**
+   * @param candidates the maps handed over
+   * @param scope a meeting's key
+   * @return the clashes of that meeting the attendee's list keeps
+   */
+  private String keptBy(List<Map<String, String>> candidates, String scope) {
+    List<String> kept = candidates.stream()
+                                  .filter(candidate -> scope.equals(candidate.get("scope")))
+                                  .filter(candidate -> testuser2Identity.getRemoteId().equals(candidate.get("user")))
+                                  .map(candidate -> candidate.get("keep"))
+                                  .toList();
+    assertEquals("one list of the date for the attendee: " + candidates, 1, kept.size());
+    return kept.get(0);
+  }
+
+  /**
+   * @param event a meeting
+   * @param start its new start
+   * @return the fields that move it there, an hour long, as a drag and drop
+   *         sends them
+   */
+  private Map<String, List<String>> datesOf(Event event, ZonedDateTime start) {
+    return Map.of("start",
+                  List.of(AgendaDateUtils.toRFC3339Date(start, event.getTimeZoneId(), false)),
+                  "end",
+                  List.of(AgendaDateUtils.toRFC3339Date(start.plusHours(1), event.getTimeZoneId(), false)));
+  }
+
+  /**
+   * @param event a meeting
+   * @param fields what changes
+   * @param modifierId the identity of who changes it
+   * @return the change, as broadcast
+   * @throws Exception when the write fails unexpectedly
+   */
+  private AgendaEventModification change(Event event, Map<String, List<String>> fields, long modifierId) throws Exception { // NOSONAR
+    eventUpdateReference.set(null);
+    agendaEventService.updateEventFields(event.getId(), fields, false, false, modifierId);
+    AgendaEventModification modification = eventUpdateReference.get();
+    assertNotNull("the change was broadcast", modification);
+    assertEquals(event.getId(), modification.getEventId());
+    return modification;
+  }
+
+  /**
+   * @param series a series none of whose dates in the period has a row
+   * @param from the period's start
+   * @param to its last day
+   * @return its dates in the period, computed
+   */
+  private List<Event> computedDates(Event series, ZonedDateTime from, ZonedDateTime to) {
+    List<Event> dates = agendaEventService.getEventOccurrencesInPeriod(agendaEventService.getEventById(series.getId()),
+                                                                       from.toLocalDate().atStartOfDay(from.getZone()),
+                                                                       to.toLocalDate().atTime(23, 0).atZone(to.getZone()),
+                                                                       series.getTimeZoneId(),
+                                                                       0);
+    assertTrue("no date has a row yet", dates.stream().allMatch(date -> date.getId() == 0));
+    return dates;
+  }
+
+  /**
+   * Creates a confirmed daily series of three dates that takes time, and has
+   * the attendee accept all of them.
+   *
+   * @param start its first date's start
+   * @param end its first date's end
+   * @param allDay whether its dates are all-day
+   * @param zone its zone
+   * @param creatorId the identity of its creator
+   * @param attendeeId the identity of the invited user, who accepts
+   * @return the created series
+   * @throws Exception when a write fails unexpectedly
+   */
+  private Event createAcceptedSeries(ZonedDateTime start,
+                                     ZonedDateTime end,
+                                     boolean allDay,
+                                     ZoneId zone,
+                                     long creatorId,
+                                     long attendeeId) throws Exception { // NOSONAR
+    Event event = newEventInstance(start, end, allDay);
+    event.setSummary("Series");
+    event.setTimeZoneId(zone);
+    event.setAvailability(EventAvailability.BUSY);
+    event = createEvent(event, creatorId, testuser2Identity);
+    agendaEventAttendeeService.sendEventResponse(event.getId(), attendeeId, EventAttendeeResponse.ACCEPTED);
+    return event;
   }
 
   /**
