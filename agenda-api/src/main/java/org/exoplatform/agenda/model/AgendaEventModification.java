@@ -55,6 +55,13 @@ public class AgendaEventModification {
   private transient Event                  formerEvent;
 
   /**
+   * The series that holds the dates from the split on, when this change is the
+   * shortening of a series by a "this and upcoming" change; 0 on any other
+   * change. Transient, as the former dates.
+   */
+  private transient long                   followingEventId;
+
+  /**
    * Builds a change of an event with what changed.
    *
    * @param eventId the event

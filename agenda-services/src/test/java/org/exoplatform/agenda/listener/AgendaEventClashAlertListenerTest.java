@@ -23,10 +23,12 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
@@ -98,7 +100,7 @@ class AgendaEventClashAlertListenerTest {
     AgendaEventModification title = new AgendaEventModification(20L, 1L, 2L);
     title.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, title, null));
-    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
+    verifyNoInteractions(clashAlertService);
 
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.START_DATE_UPDATED);
@@ -163,8 +165,36 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
+   * A change of a series is handed over with the series that holds its
+   * following dates, one of its recurrence alone included. Mutants: the
+   * recurrence not listened to; the following series left out.
+   */
+  @Test
+  void aChangeOfTheRecurrenceIsHandedOver() {
+    AgendaEventModification shortened = new AgendaEventModification(20L, 1L, 2L);
+    shortened.addModificationType(AgendaEventModificationType.RECURRENCE_UPDATED);
+    shortened.setFollowingEventId(30L);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, shortened, null));
+
+    verify(clashAlertService).seriesChanged(20L, 30L, true);
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  /**
+   * An alert EVA asks to check is handed over; anything but a map is not.
+   */
+  @Test
+  void anAlertToCheckIsHandedOver() {
+    listener.onEvent(new Event<>(AgendaEventClashAlertService.CHECK_EVENT, null, "not a map"));
+    verifyNoInteractions(clashAlertService);
+
+    listener.onEvent(new Event<>(AgendaEventClashAlertService.CHECK_EVENT, null, Map.of("user", "mary")));
+    verify(clashAlertService).checkAlert(Map.of("user", "mary"));
+  }
+
+  /**
    * It listens, asynchronously, to the changes, answers and deletes of
-   * meetings. Mutants: a registration, @Asynchronous or @PostConstruct
+   * meetings, and to the alerts to check. Mutants: a registration, @Asynchronous or @PostConstruct
    * removed.
    *
    * @throws Exception never: the method exists
@@ -176,6 +206,7 @@ class AgendaEventClashAlertListenerTest {
     verify(listenerService).addListener(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, listener);
     verify(listenerService).addListener(Utils.POST_EVENT_RESPONSE_SAVED, listener);
     verify(listenerService).addListener(Utils.POST_DELETE_AGENDA_EVENT_EVENT, listener);
+    verify(listenerService).addListener(AgendaEventClashAlertService.CHECK_EVENT, listener);
     assertTrue(AgendaEventClashAlertListener.class.isAnnotationPresent(Asynchronous.class));
     assertTrue(AgendaEventClashAlertListener.class.getMethod("init").isAnnotationPresent(PostConstruct.class));
   }
