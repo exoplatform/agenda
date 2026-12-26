@@ -483,19 +483,7 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     String earlyItem = itemOf(early, dates.get(0));
     String lateItem = itemOf(late, dates.get(2));
 
-    Event toSave = agendaEventService.getEventById(series.getId(), null, moverId);
-    toSave.getRecurrence().setUntil(day.plusDays(1).toLocalDate());
-    eventUpdateReference.set(null);
-    agendaEventService.updateEvent(toSave,
-                                   agendaEventAttendeeService.getEventAttendees(series.getId()).getEventAttendees(),
-                                   null,
-                                   null,
-                                   null,
-                                   null,
-                                   false,
-                                   moverId);
-    AgendaEventModification ended = eventUpdateReference.get();
-    assertNotNull("the change was broadcast", ended);
+    AgendaEventModification ended = endAt(series, day.plusDays(1).toLocalDate(), moverId);
 
     assertResolved(answered(ended, lateItem), lateItem);
     List<Map<String, String>> kept = answered(ended, earlyItem);
@@ -646,8 +634,57 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     LocalDate summerTime = LocalDate.of(LocalDate.now().getYear() + 1, 3, 31).with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
     assertClashesKept(summerTime.minusDays(1), true, ZoneId.of("America/New_York"));
     assertClashesKept(summerTime.minusDays(1), true, ZoneId.of("Asia/Tokyo"));
+    assertClashesKept(summerTime.minusDays(1), true, ZoneId.of("Europe/Paris"));
     assertClashesKept(summerTime.minusDays(1), false, ZoneId.of("Europe/Paris"));
     assertClashesKept(summerTime.minusDays(1), false, ZoneId.of("Pacific/Auckland"));
+  }
+
+  /**
+   * An all-day date on the day the clock goes forward, an hour short, is that
+   * day alone: once the series ends with it, the alert on the day after is
+   * resolved, not passed to it.
+   * <p>
+   * Mutant: the last day of a date read from its computed end.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testAnAllDayDateOfAShortDayIsThatDayAlone() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZoneId zone = ZoneId.of("Europe/Paris");
+    LocalDate shortDay = LocalDate.of(LocalDate.now().getYear() + 1, 3, 31).with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+    ZonedDateTime start = shortDay.minusDays(1).atStartOfDay(zone);
+    ZonedDateTime dayAfter = shortDay.plusDays(1).atTime(10, 0).atZone(ZoneOffset.UTC);
+    Event meeting = createAcceptedMeeting("Meeting A", dayAfter, dayAfter.plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(start, start, true, zone, moverId, attendeeId);
+    String item = itemOf(meeting, computedDates(series, start, start.plusDays(2)).get(2));
+
+    assertResolved(answered(endAt(series, shortDay, moverId), item), item);
+  }
+
+  /**
+   * @param series a series
+   * @param lastDay its new last day
+   * @param userId the user who changes it
+   * @return the change, as broadcast
+   * @throws Exception when a write fails unexpectedly
+   */
+  private AgendaEventModification endAt(Event series, LocalDate lastDay, long userId) throws Exception { // NOSONAR
+    Event toSave = agendaEventService.getEventById(series.getId(), null, userId);
+    toSave.getRecurrence().setUntil(lastDay);
+    eventUpdateReference.set(null);
+    agendaEventService.updateEvent(toSave,
+                                   agendaEventAttendeeService.getEventAttendees(series.getId()).getEventAttendees(),
+                                   null,
+                                   null,
+                                   null,
+                                   null,
+                                   false,
+                                   userId);
+    AgendaEventModification ended = eventUpdateReference.get();
+    assertNotNull("the change was broadcast", ended);
+    return ended;
   }
 
   /**

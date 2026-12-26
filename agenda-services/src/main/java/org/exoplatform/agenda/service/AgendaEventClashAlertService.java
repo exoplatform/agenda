@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -82,7 +83,7 @@ public class AgendaEventClashAlertService {
   public static final String       CANDIDATE_EVENT = "ai.alert.candidate";
 
   /**
-   * The event EVA's alerts answer {@code recheck} with, once per open alert: a
+   * The event EVA's alerts answer {@code recheck} with, once per alert: a
    * {@code Map<String, String>} with its kind, user and item, and the fields
    * the request carried.
    */
@@ -212,8 +213,8 @@ public class AgendaEventClashAlertService {
    * dates, overlaps the other meeting, and the user declined neither: the
    * alert then gets the current dates and the date's current key, by which a
    * later change finds it, and alerts no one again. It is resolved otherwise.
-   * One resolved before is open again when the user's own answer to the series
-   * makes them accept both, as for a single meeting.
+   * One resolved before is open again when an answer saved for the user on the
+   * series, their own or a seat they got, leaves them accepting both.
    *
    * @param alert the map EVA sends: the alert's kind, user and item, and the
    *          {@code series}, {@code following} and {@code reopen} of the request
@@ -570,9 +571,13 @@ public class AgendaEventClashAlertService {
   private static List<Event> computedDates(Event series, LocalDate from, LocalDate to) {
     List<Event> dates = Utils.getOccurrences(series, from, to, MAX_DATES);
     if (series.isAllDay()) {
+      // Whole days counted from the start: the computed end of a day the clock
+      // shortens falls on the day after
+      long days = ChronoUnit.DAYS.between(series.getStart().toLocalDate(), series.getEnd().toLocalDate()) + 1;
       dates.forEach(date -> {
-        date.setStart(date.getStart().toLocalDate().atStartOfDay(ZoneOffset.UTC));
-        date.setEnd(date.getEnd().toLocalDate().atStartOfDay(ZoneOffset.UTC).plusDays(1).minusSeconds(1));
+        ZonedDateTime start = date.getStart().toLocalDate().atStartOfDay(ZoneOffset.UTC);
+        date.setStart(start);
+        date.setEnd(start.plusDays(days).minusSeconds(1));
       });
     }
     return dates;
