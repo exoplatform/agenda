@@ -615,6 +615,7 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
 
     List<Map<String, String>> kept = answered(change(series, datesOf(series, day.plusMinutes(15)), moverId), item);
     assertEquals("one answer: " + kept, 1, kept.size());
+    assertNotNull(kept.toString(), kept.get(0).get("refresh"));
     assertTrue(kept.toString(), kept.get(0).get("refresh").contains(AgendaEventClashAlertService.eventKey(otherDate)));
     assertEquals(otherDate.getStart().toInstant().toString(), kept.get(0).get("otherStart"));
   }

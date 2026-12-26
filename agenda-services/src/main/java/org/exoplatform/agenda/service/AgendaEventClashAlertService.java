@@ -432,10 +432,10 @@ public class AgendaEventClashAlertService {
   /**
    * @param seriesId a series
    * @param followingId the series that holds its following dates, 0 for none
-   * @param userName the user who answered the series, null for a change of
-   *          it, which concerns all
+   * @param userName the user an answer to the series was saved for, null for a
+   *          change of it, which concerns all
    * @return the map that asks EVA for the alerts open on the series' dates, and
-   *         for the resolved ones of a user who answered it
+   *         for the resolved ones of that user
    */
   private static Map<String, String> recheck(long seriesId, long followingId, String userName) {
     Map<String, String> recheck = new HashMap<>();
@@ -566,7 +566,7 @@ public class AgendaEventClashAlertService {
    * @param to the last day, included
    * @return the dates the series gives in between, whether they have a row or
    *         not; an all-day one from midnight to midnight in UTC, as its row
-   *         and the schedule conflicts have it
+   *         has it
    */
   private static List<Event> computedDates(Event series, LocalDate from, LocalDate to) {
     List<Event> dates = Utils.getOccurrences(series, from, to, MAX_DATES);
