@@ -136,13 +136,15 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
-   * A new answer is handed over; the same answer again is not. Mutant: the
-   * old answer not compared.
+   * A new answer is handed over; the same answer again is told apart, since
+   * only a series reads it. Mutants: the old answer not compared; the same
+   * answer dropped.
    */
   @Test
   void onlyANewAnswerIsHandedOver() {
     EventAttendee accepted = new EventAttendee(1L, 10L, 5L, EventAttendeeResponse.ACCEPTED);
     listener.onEvent(new Event<>(Utils.POST_EVENT_RESPONSE_SAVED, accepted, accepted));
+    verify(clashAlertService).sameAnswerGiven(10L, 5L);
     verify(clashAlertService, never()).attendeeAnswered(anyLong(), anyLong());
 
     listener.onEvent(new Event<>(Utils.POST_EVENT_RESPONSE_SAVED,

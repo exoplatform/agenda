@@ -90,10 +90,12 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
       } else if (Utils.POST_EVENT_RESPONSE_SAVED.equals(event.getEventName())) {
         // NEEDS_ACTION is no answer an attendee gives: it is the start over of
         // a move, whose clashes the update itself hands over
-        if (event.getData() instanceof EventAttendee attendee
-            && attendee.getResponse() != EventAttendeeResponse.NEEDS_ACTION
-            && (!(event.getSource() instanceof EventAttendee old) || old.getResponse() != attendee.getResponse())) {
-          clashAlertService.attendeeAnswered(attendee.getEventId(), attendee.getIdentityId());
+        if (event.getData() instanceof EventAttendee attendee && attendee.getResponse() != EventAttendeeResponse.NEEDS_ACTION) {
+          if (event.getSource() instanceof EventAttendee old && old.getResponse() == attendee.getResponse()) {
+            clashAlertService.sameAnswerGiven(attendee.getEventId(), attendee.getIdentityId());
+          } else {
+            clashAlertService.attendeeAnswered(attendee.getEventId(), attendee.getIdentityId());
+          }
         }
       } else if (event.getSource() instanceof AgendaEventModification modification) {
         if (Utils.POST_DELETE_AGENDA_EVENT_EVENT.equals(event.getEventName())) {

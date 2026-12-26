@@ -542,6 +542,41 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A single meeting that becomes a series keeps its alert, under the key of
+   * its first date.
+   * <p>
+   * Mutant: the key it had as a single meeting not read.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testMeetingMadeASeriesKeepsItsAlert() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = tenOClock();
+    Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), moverId, attendeeId);
+    Event single = createAcceptedMeeting("Meeting B", day, day.plusHours(1), moverId, attendeeId);
+    String item = itemOf(meeting, single);
+
+    Event toSave = agendaEventService.getEventById(single.getId(), null, moverId);
+    toSave.setRecurrence(newEventInstance(day, day.plusHours(1), false).getRecurrence());
+    eventUpdateReference.set(null);
+    agendaEventService.updateEvent(toSave,
+                                   agendaEventAttendeeService.getEventAttendees(single.getId()).getEventAttendees(),
+                                   null,
+                                   null,
+                                   null,
+                                   null,
+                                   false,
+                                   moverId);
+
+    List<Map<String, String>> kept = answered(eventUpdateReference.get(), item);
+    assertEquals("one answer: " + kept, 1, kept.size());
+    assertEquals(item, kept.get(0).get("former"));
+    assertTrue(kept.toString(), kept.get(0).get("refresh").contains("event:" + single.getId() + "@" + day.toEpochSecond()));
+  }
+
+  /**
    * One date the user moved alone stays where they put it when the series
    * moves: it is read from its row, not from the series.
    * <p>
@@ -703,7 +738,9 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     List<Map<String, String>> requests = handedOver(change).stream().filter(map -> map.get("recheck") != null).toList();
     assertEquals("one request: " + requests, 1, requests.size());
     Map<String, String> request = requests.get(0);
-    assertTrue(request + " finds " + item, ("|" + item).contains("|" + request.get("recheck")));
+    String part = request.get("recheck");
+    assertTrue(request + " finds " + item,
+               List.of(item.split("\\|")).stream().anyMatch(key -> key.equals(part) || key.startsWith(part + "@")));
     assertTrue(request.toString(),
                request.get("user") == null || request.get("user").equals(testuser2Identity.getRemoteId()));
     Map<String, String> alert = new HashMap<>(request);

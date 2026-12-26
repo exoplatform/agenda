@@ -188,7 +188,8 @@ public class AgendaEventClashAlertService {
   /**
    * Asks EVA for the alerts open on the dates of a series that changed, to
    * check each of them ({@link #checkAlert}). A single meeting is not asked
-   * for, unless its recurrence changed: it was a series.
+   * for, unless its recurrence changed: it was a series. A series that was a
+   * single meeting is asked for by its own key too.
    *
    * @param eventId the meeting that changed
    * @param followingId the series that holds its following dates since the
@@ -281,6 +282,21 @@ public class AgendaEventClashAlertService {
                           .filter(attendee -> attendee.getIdentityId() == identityId)
                           .findFirst()
                           .ifPresent(attendee -> attendeeChanged(event, attendee, identityId, null, null, false));
+  }
+
+  /**
+   * Checks the open alerts of an attendee who gave a series the answer it
+   * already had on the date it is reported at: the others may have changed.
+   * The same answer to a single meeting changes nothing.
+   *
+   * @param eventId the meeting answered
+   * @param identityId the identity of the attendee who answered
+   */
+  public void sameAnswerGiven(long eventId, long identityId) {
+    Event event = eventService.getEventById(eventId);
+    if (event != null && isSeries(event)) {
+      attendeeAnswered(eventId, identityId);
+    }
   }
 
   /**
@@ -416,7 +432,7 @@ public class AgendaEventClashAlertService {
   private static Map<String, String> recheck(long seriesId, long followingId, String userName) {
     Map<String, String> recheck = new HashMap<>();
     recheck.put("kind", KIND);
-    recheck.put("recheck", datePrefix(seriesId));
+    recheck.put("recheck", rowKey(seriesId));
     recheck.put("series", String.valueOf(seriesId));
     recheck.put("following", String.valueOf(followingId));
     if (userName != null) {
@@ -450,9 +466,12 @@ public class AgendaEventClashAlertService {
    * @param seriesList series
    * @param key the key of a date
    * @return the date in the first of the series that still gives it, null
-   *         when none does
+   *         when none does, or when the key is a single meeting's
    */
   private Event dateOfKey(List<Event> seriesList, String key) {
+    if (!key.contains("@")) {
+      return null;
+    }
     ZonedDateTime occurrenceId = Instant.ofEpochSecond(NumberUtils.toLong(StringUtils.substringAfter(key, "@")))
                                         .atZone(ZoneOffset.UTC);
     for (Event series : seriesList) {
@@ -713,10 +732,11 @@ public class AgendaEventClashAlertService {
   /**
    * @param key a meeting's key
    * @param seriesId a series
-   * @return true when it is the key of one of the series' dates
+   * @return true when it is the key of one of the series' dates, or the one it
+   *         had as a single meeting
    */
   private static boolean isDateOf(String key, long seriesId) {
-    return key.startsWith(datePrefix(seriesId));
+    return key.equals(rowKey(seriesId)) || key.startsWith(datePrefix(seriesId));
   }
 
   /**

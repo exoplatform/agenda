@@ -515,7 +515,7 @@ class AgendaEventClashAlertServiceTest {
    * no clash: it asks EVA for the alerts open on its dates, all users' or the
    * one who answered. A single meeting asks for none unless its recurrence
    * changed. Mutants: the user left out of an answer's request, or named in a
-   * change's; the separator left out of the prefix, so series 5 finds 51's.
+   * change's.
    *
    * @throws Exception never: the services declare it
    */
@@ -534,12 +534,34 @@ class AgendaEventClashAlertServiceTest {
     service.seriesChanged(20L, 0L, true);
 
     List<Map<String, String>> broadcasts = broadcasts(3);
-    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5@", "series", "5", "following", "6"), broadcasts.get(0));
-    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5@", "series", "5", "following", "0", "user", "mary"),
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "6"), broadcasts.get(0));
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "0", "user", "mary"),
                  broadcasts.get(1));
-    assertEquals("event:20@", broadcasts.get(2).get("recheck"));
+    assertEquals("event:20", broadcasts.get(2).get("recheck"));
     verify(attendeeService, never()).getEventAttendees(anyLong());
     verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());
+  }
+
+  /**
+   * The answer an attendee already had is read again on a series, whose other
+   * dates may have had another one, and not on a single meeting. Mutants: the
+   * series test dropped; nothing asked for.
+   *
+   * @throws Exception never: the listener service declares it
+   */
+  @Test
+  void theSameAnswerIsReadAgainOnASeriesOnly() throws Exception {
+    Event series = event(5L, START, START.plusHours(2), "Weekly");
+    series.setRecurrence(new EventRecurrence());
+    when(eventService.getEventById(5L)).thenReturn(series);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(2), "Review"));
+    user(1L, "mary");
+
+    service.sameAnswerGiven(20L, 1L);
+    service.sameAnswerGiven(5L, 1L);
+
+    assertEquals("event:5", broadcasts(1).get(0).get("recheck"));
+    verify(attendeeService, never()).getEventAttendees(anyLong());
   }
 
   /**
@@ -551,7 +573,7 @@ class AgendaEventClashAlertServiceTest {
   @Test
   void anAlertOfAnotherItemIsLeftAsItIs() throws Exception {
     Map<String, String> alert = Map.of("kind", "MEETING_CLASH", "user", "mary", "series", "5", "following", "0");
-    for (String item : List.of("event:20|event:51@1800", "event:5@1800", "event:20|event:5")) {
+    for (String item : List.of("event:20|event:51@1800", "event:5@1800", "event:20|event:51")) {
       Map<String, String> other = new HashMap<>(alert);
       other.put("item", item);
       service.checkAlert(other);
