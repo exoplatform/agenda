@@ -168,8 +168,8 @@ class AgendaEventClashAlertListenerTest {
 
   /**
    * A change of a series is handed over with the series that holds its
-   * following dates, one of its recurrence alone included. Mutants: the
-   * recurrence not listened to; the following series left out.
+   * following dates, one of its recurrence or time zone alone included.
+   * Mutants: either not listened to; the following series left out.
    */
   @Test
   void aChangeOfTheRecurrenceIsHandedOver() {
@@ -179,6 +179,12 @@ class AgendaEventClashAlertListenerTest {
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, shortened, null));
 
     verify(clashAlertService).seriesChanged(20L, 30L, true);
+
+    AgendaEventModification otherZone = new AgendaEventModification(21L, 1L, 2L);
+    otherZone.addModificationType(AgendaEventModificationType.TIMEZONE_UPDATED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, otherZone, null));
+
+    verify(clashAlertService).seriesChanged(21L, 0L, false);
     verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
   }
 

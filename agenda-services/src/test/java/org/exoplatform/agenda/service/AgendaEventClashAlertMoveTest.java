@@ -626,8 +626,9 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
   }
 
   /**
-   * All-day series west and east of UTC, and a timed one on each side of the
-   * change to summer time: an unchanged clash is found and keeps its key.
+   * All-day series west and east of UTC, a timed one in Paris on each side of
+   * the change to summer time, and one in Auckland, whose UTC day is the day
+   * before: an unchanged clash is found and keeps its key.
    * <p>
    * Mutants: a date read by its UTC day; an all-day date read in the series'
    * zone.
@@ -660,8 +661,10 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     List<Event> dates = computedDates(series, start, start.plusDays(2));
     assertEquals(3, dates.size());
     for (int i = 0; i < 3; i++) {
-      // An all-day date is a whole UTC day in the calendar
-      ZonedDateTime meetingStart = allDay ? firstDay.plusDays(i).atTime(12, 0).atZone(ZoneOffset.UTC)
+      // An all-day date is a whole UTC day in the calendar. The meeting is at
+      // an hour of it that is another day in the series' zone
+      int hour = firstDay.atStartOfDay(zone).getOffset().getTotalSeconds() < 0 ? 2 : 20;
+      ZonedDateTime meetingStart = allDay ? firstDay.plusDays(i).atTime(hour, 0).atZone(ZoneOffset.UTC)
                                           : firstDay.plusDays(i).atTime(9, 30).atZone(zone);
       Event meeting = createAcceptedMeeting("Meeting " + i, meetingStart, meetingStart.plusHours(1), creatorId, attendeeId);
       String item = itemOf(meeting, dates.get(i));

@@ -42,8 +42,8 @@ import jakarta.annotation.PostConstruct;
 
 /**
  * Hands EVA's alerts (EXO-97365) the clashes a meeting's change makes, and
- * retires the ones it resolves. Glue only: on a meeting's new dates, status
- * or recurrence, an attendee's answer, a meeting's delete or an alert EVA
+ * retires the ones it resolves. Glue only: on a meeting's new dates, status,
+ * recurrence or time zone, an attendee's answer, a meeting's delete or an alert EVA
  * asks to check, it calls {@link AgendaEventClashAlertService},
  * asynchronously, so the change never waits, and never fails it.
  */
@@ -106,7 +106,8 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
           boolean moved = modification.hasModifiedDate();
           boolean changed = moved || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED);
           boolean recurrenceChanged = modification.hasModification(AgendaEventModificationType.RECURRENCE_UPDATED);
-          if (changed || recurrenceChanged) {
+          // A new time zone alone moves the dates past its next change of offset
+          if (changed || recurrenceChanged || modification.hasModification(AgendaEventModificationType.TIMEZONE_UPDATED)) {
             clashAlertService.seriesChanged(modification.getEventId(), modification.getFollowingEventId(), recurrenceChanged);
           }
           if (changed) {
