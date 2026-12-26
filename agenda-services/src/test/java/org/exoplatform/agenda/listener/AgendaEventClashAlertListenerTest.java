@@ -111,7 +111,8 @@ class AgendaEventClashAlertListenerTest {
 
   /**
    * A cancellation is handed over as a change; a delete hands its attendees
-   * over. Mutant: the status or the delete ignored.
+   * over, with the meeting as it was. Mutants: the status or the delete
+   * ignored, the former meeting not passed.
    */
   @Test
   void aCancellationOrADeleteIsHandedOver() {
@@ -124,8 +125,12 @@ class AgendaEventClashAlertListenerTest {
     verify(clashAlertService).eventChanged(20L, 2L, null, null, null);
 
     EventAttendeeList attendees = new EventAttendeeList(List.of());
-    listener.onEvent(new Event<>(Utils.POST_DELETE_AGENDA_EVENT_EVENT, new AgendaEventModification(21L, 1L, 2L), attendees));
-    verify(clashAlertService).eventDeleted(21L, attendees);
+    AgendaEventModification deleted = new AgendaEventModification(21L, 1L, 2L);
+    org.exoplatform.agenda.model.Event formerEvent = new org.exoplatform.agenda.model.Event();
+    formerEvent.setId(21L);
+    deleted.setFormerEvent(formerEvent);
+    listener.onEvent(new Event<>(Utils.POST_DELETE_AGENDA_EVENT_EVENT, deleted, attendees));
+    verify(clashAlertService).eventDeleted(21L, formerEvent, attendees);
   }
 
   /**

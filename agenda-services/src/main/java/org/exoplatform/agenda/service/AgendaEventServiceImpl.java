@@ -445,6 +445,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                            lockedSeries);
     }
     event.setId(existingOccurrence.getId());
+    // The row's own identifier, not the posted one, which may name the date in
+    // another form: a reader matches the date by it before and after the save
+    event.getOccurrence().setId(existingOccurrence.getOccurrence().getId());
     return updateEvent(event, attendees, conferences, reminders, dateOptions, remoteEvent, sendInvitation, confirmClose, userIdentityId);
   }
 

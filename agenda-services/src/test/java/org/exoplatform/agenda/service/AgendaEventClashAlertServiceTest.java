@@ -30,6 +30,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -52,6 +53,7 @@ import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventAttendeeList;
+import org.exoplatform.agenda.model.EventOccurrence;
 import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.model.ScheduleConflict;
 import org.exoplatform.agenda.model.ScheduleConflictEvent;
@@ -357,32 +359,229 @@ class AgendaEventClashAlertServiceTest {
   void aDeletedMeetingRetiresItsClashes() throws Exception {
     user(1L, "mary");
 
-    service.eventDeleted(20L, new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED),
-                                                            attendee(9L, EventAttendeeResponse.ACCEPTED))));
+    service.eventDeleted(20L,
+                         event(20L, START, START.plusHours(2), "Review"),
+                         new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED),
+                                                       attendee(9L, EventAttendeeResponse.ACCEPTED))));
 
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts(1).get(0));
   }
 
   /**
-   * A series, a cancelled meeting, one over, or one longer than a quarter
-   * is not read. Mutants: each test of {@code isSingleMeeting} dropped.
+   * A single meeting and one date of a series are read; a series, a cancelled
+   * meeting, one over, or one longer than a quarter is not. Mutants: each test
+   * of {@code canClash} dropped, a date of a series left out again.
    */
   @Test
-  void onlyASingleMeetingStillToComeIsRead() {
-    assertTrue(AgendaEventClashAlertService.isSingleMeeting(event(1L, START, START.plusHours(1), "a")));
+  void onlyAMeetingStillToComeIsRead() {
+    assertTrue(AgendaEventClashAlertService.canClash(event(1L, START, START.plusHours(1), "a")));
+    assertTrue(AgendaEventClashAlertService.canClash(date(1L, START, START, START.plusHours(1), "a")));
 
     Event series = event(1L, START, START.plusHours(1), "a");
     series.setRecurrence(new EventRecurrence());
-    Event date = event(1L, START, START.plusHours(1), "a");
-    date.setParentId(5L);
     Event cancelled = event(1L, START, START.plusHours(1), "a");
     cancelled.setStatus(EventStatus.CANCELLED);
     Event over = event(1L, START.minusDays(3), START.minusDays(3).plusHours(1), "a");
     Event tooLong = event(1L, START, START.plusDays(93), "a");
 
-    for (Event event : List.of(series, date, cancelled, over, tooLong)) {
-      assertFalse(AgendaEventClashAlertService.isSingleMeeting(event));
+    for (Event event : List.of(series, cancelled, over, tooLong)) {
+      assertFalse(AgendaEventClashAlertService.canClash(event));
     }
+  }
+
+  /**
+   * One date of a series, moved: its new clash is handed over under the
+   * date's key, its list retires the others, and one more list retires an
+   * alert kept under its row's id. No map names another date. Mutants: a date
+   * skipped, the key read from the row's id or from its new start, the row's
+   * list left out.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aMovedDateOfASeriesIsReadAsASingleMeeting() throws Exception {
+    ZonedDateTime formerStart = START.plusHours(5);
+    Event moved = date(20L, formerStart, START, START.plusHours(2), "Weekly");
+    Event other = event(10L, START.plusHours(1), START.plusHours(3), "Budget");
+    String dateKey = "event:5@" + formerStart.toEpochSecond();
+    when(eventService.getEventById(20L)).thenReturn(moved);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L))
+                                                                                 .thenReturn(new ScheduleConflicts(List.of(conflict(moved,
+                                                                                                                                    other)),
+                                                                                                                   false));
+
+    assertEquals(1, service.eventChanged(20L, 2L, formerStart, formerStart.plusHours(2)));
+
+    List<Map<String, String>> broadcasts = broadcasts(3);
+    assertEquals("event:10|" + dateKey, broadcasts.get(0).get("item"));
+    assertEquals("/portal/dw/agenda?eventId=20", broadcasts.get(0).get("link"));
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", dateKey, "keep", "event:10|" + dateKey), broadcasts.get(1));
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(2));
+  }
+
+  /**
+   * One date of a series, cancelled while an attendee accepts it: its clashes
+   * are retired under both keys, without reading the calendar. Mutants: a date
+   * skipped on a change, a cancelled date read as one that still stands.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aCancelledDateOfASeriesRetiresItsClashes() throws Exception {
+    Event date = date(20L, START, START, START.plusHours(2), "Weekly");
+    date.setStatus(EventStatus.CANCELLED);
+    when(eventService.getEventById(20L)).thenReturn(date);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+
+    service.eventChanged(20L, 2L, null, null);
+
+    assertDateRetired(broadcasts(2));
+    verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());
+  }
+
+  /**
+   * One date of a series, declined by one attendee: their clashes are retired
+   * under both keys, and the other attendee gets nothing. Mutant: a date
+   * skipped on an answer.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aDeclinedDateOfASeriesRetiresItsClashes() throws Exception {
+    when(eventService.getEventById(20L)).thenReturn(date(20L, START, START, START.plusHours(2), "Weekly"));
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.DECLINED),
+                                                                                         attendee(3L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+
+    service.attendeeAnswered(20L, 1L);
+
+    assertDateRetired(broadcasts(2));
+  }
+
+  /**
+   * An answer saved on a date over for more than a day reads nothing, one on a
+   * date that ended less than a day ago still retires its clashes. Mutants:
+   * the test of the end dropped, or its day of margin.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void anAnswerToADateLongOverIsNotRead() throws Exception {
+    ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
+    when(eventService.getEventById(20L)).thenReturn(date(20L, now.minusHours(27), now.minusHours(27), now.minusHours(25), "Weekly"));
+
+    service.attendeeAnswered(20L, 1L);
+
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+
+    when(eventService.getEventById(21L)).thenReturn(date(21L, now.minusHours(25), now.minusHours(25), now.minusHours(23), "Weekly"));
+    when(attendeeService.getEventAttendees(21L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.DECLINED))));
+    user(1L, "mary");
+
+    service.attendeeAnswered(21L, 1L);
+
+    assertEquals("event:5@" + now.minusHours(25).toEpochSecond(), broadcasts(2).get(0).get("scope"));
+  }
+
+  /**
+   * Two series: the clash of a date of each is named by both dates' keys, the
+   * other one having no row, and the changed date is no clash of its own, even
+   * read from its series before its row was stored. Mutant: the changed date
+   * recognised by its row's id.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aClashOfTwoSeriesIsNamedByBothDates() throws Exception {
+    Event moved = date(20L, START, START, START.plusHours(2), "Weekly");
+    Event other = date(0L, START.plusHours(1), START.plusHours(1), START.plusHours(3), "Daily");
+    other.setParentId(7L);
+    Event computed = date(0L, START, START, START.plusHours(2), "Weekly");
+    when(conflictService.getScheduleConflicts(moved.getStart(), moved.getEnd(), 1L))
+                                                                                 .thenReturn(new ScheduleConflicts(List.of(conflict(computed,
+                                                                                                                                    other)),
+                                                                                                                   false));
+
+    assertEquals(List.of(other), service.clashingMeetings(moved, 1L));
+    assertEquals("event:7@" + START.plusHours(1).toEpochSecond(), AgendaEventClashAlertService.eventKey(other));
+  }
+
+  /**
+   * A change of a series, or an answer to it, reads nothing of the series
+   * itself. Mutant: the series test dropped, on either.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aSeriesItselfIsNotRead() throws Exception {
+    Event series = event(5L, START, START.plusHours(2), "Weekly");
+    series.setRecurrence(new EventRecurrence());
+    when(eventService.getEventById(5L)).thenReturn(series);
+
+    assertEquals(0, service.eventChanged(5L, 2L, START.plusHours(5), START.plusHours(7)));
+    service.attendeeAnswered(5L, 1L);
+
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(listenerService, never()).broadcast(any(), any(), any());
+  }
+
+  /**
+   * A deleted date of a series retires its clashes under the date's key and
+   * under its row's id. Mutant: the former meeting not read.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aDeletedDateOfASeriesRetiresItsClashes() throws Exception {
+    user(1L, "mary");
+
+    service.eventDeleted(20L,
+                         date(20L, START, START.plusHours(4), START.plusHours(5), "Weekly"),
+                         new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+
+    List<Map<String, String>> broadcasts = broadcasts(2);
+    assertEquals("event:5@" + START.toEpochSecond(), broadcasts.get(0).get("scope"));
+    assertEquals("event:20", broadcasts.get(1).get("scope"));
+  }
+
+  /**
+   * An all-day date keeps its key once it has a row, also on a day whose
+   * midnight the zone skips, where the date's id is past midnight until the
+   * row holds midnight. A timed date made all-day alone keeps it too. Mutants:
+   * the id of a date with no row not normalised, the id of a row normalised
+   * by the row's own all-day flag.
+   */
+  @Test
+  void anAllDayDateKeepsItsKeyOnceItHasARow() {
+    ZonedDateTime midnight = ZonedDateTime.of(2027, 4, 30, 0, 0, 0, 0, ZoneOffset.UTC);
+    Event computed = date(0L, midnight.plusHours(1), midnight, midnight.plusDays(1), "Fair");
+    computed.setAllDay(true);
+    computed.setTimeZoneId(ZoneId.of("Africa/Cairo"));
+    Event stored = date(20L, midnight, midnight, midnight.plusDays(1), "Fair");
+    stored.setAllDay(true);
+    stored.setTimeZoneId(ZoneId.of("Africa/Cairo"));
+
+    assertEquals("event:5@" + midnight.toEpochSecond(), AgendaEventClashAlertService.eventKey(computed));
+    assertEquals(AgendaEventClashAlertService.eventKey(computed), AgendaEventClashAlertService.eventKey(stored));
+
+    Event madeAllDay = date(21L, midnight.plusHours(10), midnight, midnight.plusDays(1), "Weekly");
+    madeAllDay.setAllDay(true);
+    assertEquals("event:5@" + midnight.plusHours(10).toEpochSecond(), AgendaEventClashAlertService.eventKey(madeAllDay));
+  }
+
+  /**
+   * Checks that mary's clashes of the date 20 of the series 5 are retired under
+   * the date's key, then under its row's.
+   *
+   * @param broadcasts the maps broadcast
+   */
+  private static void assertDateRetired(List<Map<String, String>> broadcasts) {
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:5@" + START.toEpochSecond(), "keep", ""),
+                 broadcasts.get(0));
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(1));
   }
 
   /**
@@ -414,6 +613,21 @@ class AgendaEventClashAlertServiceTest {
     event.setSummary(summary);
     event.setStatus(EventStatus.CONFIRMED);
     return event;
+  }
+
+  /**
+   * @param id the id of the date's row, 0 for none
+   * @param occurrenceId the instant the series gives the date
+   * @param start its start
+   * @param end its end
+   * @param summary its title
+   * @return a confirmed date of the series 5
+   */
+  private static Event date(long id, ZonedDateTime occurrenceId, ZonedDateTime start, ZonedDateTime end, String summary) {
+    Event date = event(id, start, end, summary);
+    date.setParentId(5L);
+    date.setOccurrence(new EventOccurrence(occurrenceId));
+    return date;
   }
 
   /**
