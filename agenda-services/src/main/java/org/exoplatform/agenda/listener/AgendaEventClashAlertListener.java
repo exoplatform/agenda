@@ -86,6 +86,7 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
       } else if (event.getSource() instanceof AgendaEventModification modification) {
         if (Utils.POST_DELETE_AGENDA_EVENT_EVENT.equals(event.getEventName())) {
           clashAlertService.eventDeleted(modification.getEventId(),
+                                         modification.getFormerEvent(),
                                          event.getData() instanceof EventAttendeeList attendees ? attendees : null);
         } else if (modification.hasModifiedDate() || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED)) {
           boolean moved = modification.hasModifiedDate();
