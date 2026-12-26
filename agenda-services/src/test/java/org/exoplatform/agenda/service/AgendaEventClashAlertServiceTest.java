@@ -535,11 +535,45 @@ class AgendaEventClashAlertServiceTest {
 
     List<Map<String, String>> broadcasts = broadcasts(3);
     assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "6"), broadcasts.get(0));
-    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "0", "user", "mary"),
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "0", "user", "mary", "reopen", "true"),
                  broadcasts.get(1));
     assertEquals("event:20", broadcasts.get(2).get("recheck"));
     verify(attendeeService, never()).getEventAttendees(anyLong());
     verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());
+  }
+
+  /**
+   * An alert resolved before is open again only when the user's own answer
+   * asked for it and they accept both meetings. Mutants: the request not read;
+   * either answer not read.
+   *
+   * @throws Exception never: the listener service declares it
+   */
+  @Test
+  void anAlertIsOpenAgainOnlyWhenTheUserAcceptsBoth() throws Exception {
+    Event series = event(5L, START, START.plusHours(1), "Weekly");
+    series.setRecurrence(new EventRecurrence());
+    when(eventService.getEventById(5L)).thenReturn(series);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(1), "Review"));
+    when(eventService.getExceptionalOccurrenceEvent(eq(5L), any())).thenReturn(date(30L, START, START, START.plusHours(1), "Weekly"));
+    Identity mary = new Identity(OrganizationIdentityProvider.NAME, "mary");
+    mary.setId("1");
+    when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
+    Map<String, String> alert = new HashMap<>(Map.of("kind", "MEETING_CLASH", "user", "mary", "series", "5", "following", "0"));
+    alert.put("item", "event:20|event:5@" + START.toEpochSecond());
+    alert.put("reopen", "true");
+
+    answers(EventAttendeeResponse.ACCEPTED, EventAttendeeResponse.ACCEPTED);
+    service.checkAlert(alert);
+    answers(EventAttendeeResponse.NEEDS_ACTION, EventAttendeeResponse.ACCEPTED);
+    service.checkAlert(alert);
+    answers(EventAttendeeResponse.ACCEPTED, EventAttendeeResponse.NEEDS_ACTION);
+    service.checkAlert(alert);
+    answers(EventAttendeeResponse.ACCEPTED, EventAttendeeResponse.ACCEPTED);
+    alert.remove("reopen");
+    service.checkAlert(alert);
+
+    assertEquals(List.of("true", "false", "false", "false"), broadcasts(4).stream().map(map -> map.get("reopen")).toList());
   }
 
   /**
@@ -616,6 +650,7 @@ class AgendaEventClashAlertServiceTest {
     when(attendeeService.getEventAttendees(30L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.NEEDS_ACTION))));
     service.checkAlert(alert);
     assertEquals(item, broadcasts(1).get(0).get("refresh"));
+    assertEquals("false", broadcasts(1).get(0).get("reopen"));
 
     when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.DECLINED))));
     service.checkAlert(alert);
@@ -680,6 +715,15 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:5@" + START.toEpochSecond(), "keep", ""),
                  broadcasts.get(0));
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(1));
+  }
+
+  /**
+   * @param single user 1's answer to meeting 20
+   * @param date their answer to the date stored in row 30
+   */
+  private void answers(EventAttendeeResponse single, EventAttendeeResponse date) {
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, single))));
+    when(attendeeService.getEventAttendees(30L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, date))));
   }
 
   /**

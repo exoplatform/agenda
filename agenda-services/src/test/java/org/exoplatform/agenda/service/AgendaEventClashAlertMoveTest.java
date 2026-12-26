@@ -506,7 +506,8 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
 
   /**
    * A cancelled series, a deleted one, and one the attendee declines each
-   * resolve the alert; an acceptance of the whole series keeps it.
+   * resolve the alert; an acceptance of the whole series keeps it, or opens it
+   * again after a decline.
    * <p>
    * Mutants: the answer not read; the delete of a series asking for nothing.
    *
@@ -525,6 +526,11 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     assertEquals(item, kept.get(0).get("refresh"));
     agendaEventAttendeeService.sendEventResponse(declined.getId(), attendeeId, EventAttendeeResponse.DECLINED);
     assertResolved(answered(service -> service.attendeeAnswered(declined.getId(), attendeeId), item), item);
+    agendaEventAttendeeService.sendEventResponse(declined.getId(), attendeeId, EventAttendeeResponse.ACCEPTED);
+    List<Map<String, String>> back = answered(service -> service.attendeeAnswered(declined.getId(), attendeeId), item);
+    assertEquals("one answer: " + back, 1, back.size());
+    assertEquals(item, back.get(0).get("refresh"));
+    assertEquals("true", back.get(0).get("reopen"));
 
     Event cancelled = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
     String cancelledItem = itemOf(meeting, computedDates(cancelled, day, day).get(0));

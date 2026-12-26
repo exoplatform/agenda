@@ -207,14 +207,16 @@ public class AgendaEventClashAlertService {
   }
 
   /**
-   * Checks one open alert on a date of a series that changed. The clash still
+   * Checks one alert on a date of a series that changed. The clash still
    * stands when a date of the series, or of the one that holds its following
    * dates, overlaps the other meeting, and the user declined neither: the
    * alert then gets the current dates and the date's current key, by which a
    * later change finds it, and alerts no one again. It is resolved otherwise.
+   * One resolved before is open again when the user's own answer to the series
+   * makes them accept both, as for a single meeting.
    *
    * @param alert the map EVA sends: the alert's kind, user and item, and the
-   *          {@code series} and {@code following} of the request
+   *          {@code series}, {@code following} and {@code reopen} of the request
    */
   public void checkAlert(Map<String, String> alert) {
     String userName = alert.get("user");
@@ -245,7 +247,10 @@ public class AgendaEventClashAlertService {
       broadcast(sync(userName, item, Set.of()));
       return;
     }
-    Map<String, String> refresh = refresh(userName, clash(changed, other), false);
+    boolean reopen = Boolean.parseBoolean(alert.get("reopen"))
+        && answerOf(changed, identityId) == EventAttendeeResponse.ACCEPTED
+        && answerOf(other, identityId) == EventAttendeeResponse.ACCEPTED;
+    Map<String, String> refresh = refresh(userName, clash(changed, other), reopen);
     if (!item.equals(refresh.get("refresh"))) {
       refresh.put("former", item);
     }
@@ -256,8 +261,8 @@ public class AgendaEventClashAlertService {
    * Hands EVA the clashes of a meeting that still stand for an attendee who
    * answered it: a decline retires them all. The attendee, who just saw
    * their calendar, gets no new clash. An answer to a series, on all its
-   * dates or from one on, has the attendee's open alerts on them checked, each
-   * with the answer its date holds. A meeting over for a day is not read:
+   * dates or from one on, has the attendee's alerts on them checked, each with
+   * the answer its date holds. A meeting over for a day is not read:
    * EVA retires its clashes by itself, and an answer to a series is saved on
    * each of its past dates that has a row. The day leaves an all-day meeting
    * the time to end in every time zone.
@@ -426,8 +431,10 @@ public class AgendaEventClashAlertService {
   /**
    * @param seriesId a series
    * @param followingId the series that holds its following dates, 0 for none
-   * @param userName the only user concerned, null for all
-   * @return the map that asks EVA for the alerts open on the series' dates
+   * @param userName the user who answered the series, null for a change of
+   *          it, which concerns all
+   * @return the map that asks EVA for the alerts open on the series' dates, and
+   *         for the resolved ones of a user who answered it
    */
   private static Map<String, String> recheck(long seriesId, long followingId, String userName) {
     Map<String, String> recheck = new HashMap<>();
@@ -437,6 +444,7 @@ public class AgendaEventClashAlertService {
     recheck.put("following", String.valueOf(followingId));
     if (userName != null) {
       recheck.put("user", userName);
+      recheck.put("reopen", "true");
     }
     return recheck;
   }
@@ -577,14 +585,20 @@ public class AgendaEventClashAlertService {
    *         starts the answers over, and the clash is why they must answer
    */
   private boolean isStillAttended(Event event, long identityId) {
+    EventAttendeeResponse answer = answerOf(event, identityId);
+    return answer == EventAttendeeResponse.ACCEPTED || answer == EventAttendeeResponse.NEEDS_ACTION;
+  }
+
+  /**
+   * @param event a meeting, or a date of a series
+   * @param identityId a user
+   * @return the user's answer to it, null when they are not an attendee
+   */
+  private EventAttendeeResponse answerOf(Event event, long identityId) {
     EventAttendeeList attendees = attendeeService.getEventAttendees(event.getId() > 0 ? event.getId() : event.getParentId());
-    EventAttendee attendee = attendees == null ? null
-                                               : attendees.getEventAttendee(identityId,
-                                                                            event.getOccurrence() == null ? null
-                                                                                                          : event.getOccurrence()
-                                                                                                                 .getId());
-    return attendee != null && (attendee.getResponse() == EventAttendeeResponse.ACCEPTED
-        || attendee.getResponse() == EventAttendeeResponse.NEEDS_ACTION);
+    ZonedDateTime occurrenceId = event.getOccurrence() == null ? null : event.getOccurrence().getId();
+    EventAttendee attendee = attendees == null ? null : attendees.getEventAttendee(identityId, occurrenceId);
+    return attendee == null ? null : attendee.getResponse();
   }
 
   /**
