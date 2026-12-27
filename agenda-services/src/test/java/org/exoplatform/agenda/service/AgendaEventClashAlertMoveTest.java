@@ -53,6 +53,7 @@ import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventSplit;
 import org.exoplatform.agenda.util.AgendaDateUtils;
 import org.exoplatform.agenda.util.Utils;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.listener.Listener;
 
 /**
@@ -528,6 +529,8 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     Event deleted = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
     String deletedItem = itemOf(meeting, computedDates(deleted, day, day).get(0));
     eventDeletionReference.set(null);
+    // A delete comes in its own request, not in the one that created the series
+    RequestLifeCycle.restartTransaction();
     agendaEventService.deleteEventById(deleted.getId(), moverId);
     AgendaEventModification deletion = eventDeletionReference.get();
     assertNotNull("the delete was broadcast", deletion);
