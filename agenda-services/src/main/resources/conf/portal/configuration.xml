@@ -38,7 +38,8 @@
   </component>
 
   <component>
-    <type>org.exoplatform.agenda.storage.AgendaRemoteEventStorage</type>
+    <key>org.exoplatform.agenda.storage.AgendaRemoteEventStorage</key>
+    <type>org.exoplatform.agenda.storage.cached.CachedAgendaRemoteEventStorage</type>
   </component>
 
   <component>

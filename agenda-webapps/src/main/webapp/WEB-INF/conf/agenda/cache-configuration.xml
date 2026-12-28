@@ -69,6 +69,29 @@
             </field>
           </object>
         </object-param>
+        <!-- The remote providers: each node keeps its own load of the list, a save evicts it on every node; the live time bounds a
+             list loaded while another node changes it, or loaded again in a session that already read it -->
+        <object-param>
+          <name>agenda.remoteProvider</name>
+          <description>The Cache configuration for the Agenda remote providers</description>
+          <object type="org.exoplatform.services.cache.impl.infinispan.generic.GenericExoCacheConfig">
+            <field name="name">
+              <string>agenda.remoteProvider</string>
+            </field>
+            <field name="strategy" profiles="cluster">
+              <string>${exo.cache.agenda.remoteProvider.strategy:LIRS}</string>
+            </field>
+            <field name="maxSize">
+              <int>${exo.cache.agenda.remoteProvider.MaxNodes:10}</int>
+            </field>
+            <field name="liveTime">
+              <long>${exo.cache.agenda.remoteProvider.TimeToLive:30}</long>
+            </field>
+            <field name="cacheMode" profiles="cluster">
+              <string>${exo.cache.agenda.remoteProvider.cacheMode:asyncInvalidation}</string>
+            </field>
+          </object>
+        </object-param>
       </init-params>
     </component-plugin>
   </external-component-plugins>

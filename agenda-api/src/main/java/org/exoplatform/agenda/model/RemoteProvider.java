@@ -7,7 +7,7 @@ import lombok.*;
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
-public class RemoteProvider {
+public class RemoteProvider implements Cloneable {
 
   private long    id;
 
@@ -43,6 +43,11 @@ public class RemoteProvider {
    */
   public RemoteProvider withoutSecretKey() {
     return new RemoteProvider(id, name, apiKey, null, enabled, oauth, isSecretKeyStored());
+  }
+
+  @Override
+  public RemoteProvider clone() { // NOSONAR
+    return new RemoteProvider(id, name, apiKey, secretKey, enabled, oauth, secretKeyStored);
   }
 
 }

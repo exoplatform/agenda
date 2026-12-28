@@ -109,7 +109,8 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
 
     RequestLifeCycle.begin(container);
     try {
-      Event event = getEvent(notification);
+      // A deleted event has no row left to read
+      Event event = isEventDeleted(notification) ? null : getEvent(notification);
       String eventModificationType = notification.getValueOwnerParameter(STORED_EVENT_MODIFICATION_TYPE);
       if (event == null && !StringUtils.equals(eventModificationType, AgendaEventModificationType.DELETED.name())) {
         return null;
