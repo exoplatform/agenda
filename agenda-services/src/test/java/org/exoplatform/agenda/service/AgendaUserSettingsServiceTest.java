@@ -251,4 +251,47 @@ public class AgendaUserSettingsServiceTest extends BaseAgendaEventTest {
     assertEquals(AvailabilitySharing.SHARED_SPACES, agendaUserSettingsService.getAvailabilitySharing(56226l));
   }
 
+  @Test
+  public void testTheUsersSettingsHoldNoListOfConnectors() {
+    long identityId = 2225l;
+    agendaRemoteEventService.saveRemoteProvider(new RemoteProvider(0, "settingsProvider", "key", "connector value", true, true));
+
+    AgendaUserSettings settings = agendaUserSettingsService.getAgendaUserSettings(identityId);
+    RemoteProvider provider = settings.getRemoteProviders()
+                                      .stream()
+                                      .filter(remoteProvider -> "settingsProvider".equals(remoteProvider.getName()))
+                                      .findFirst()
+                                      .orElseThrow();
+    assertNull(provider.getSecretKey());
+    assertTrue(provider.isSecretKeyStored());
+
+    // What a page sends back carries the providers it was given
+    settings.setRemoteProviders(Collections.singletonList(new RemoteProvider(0,
+                                                                             "sentProvider",
+                                                                             "key",
+                                                                             null,
+                                                                             true,
+                                                                             true)));
+    settings.setTimeZoneId("Europe/Paris");
+    agendaUserSettingsService.saveAgendaUserSettings(identityId, settings);
+    assertEquals("sentProvider", settings.getRemoteProviders().get(0).getName());
+
+    SettingService settingService = CommonsUtils.getService(SettingService.class);
+    String stored = settingService.get(Context.USER.id(String.valueOf(identityId)),
+                                       Scope.APPLICATION.id("Agenda"),
+                                       "AgendaSettings")
+                                  .getValue()
+                                  .toString();
+    assertFalse(stored.contains("sentProvider"));
+    assertNull(AgendaUserSettings.fromString(stored).getRemoteProviders());
+    assertEquals("Europe/Paris", AgendaUserSettings.fromString(stored).getTimeZoneId());
+  }
+
+  @Test
+  public void testAnUnreadableStoredValueIsReported() {
+    IllegalStateException exception =
+                                    assertThrows(IllegalStateException.class,
+                                                 () -> AgendaUserSettings.fromString("{\"name\":\"unreadableMarker\""));
+    assertEquals("Error creating object from string", exception.getMessage());
+  }
 }

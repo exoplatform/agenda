@@ -76,7 +76,7 @@ public class AgendaRemoteEventServiceImpl implements AgendaRemoteEventService {
       LOG.info("Turning off Agenda remote provider '{}' because no API Key is provided yet", remoteProvider.getName());
       remoteProvider.setEnabled(false);
     }
-    return remoteEventStorage.saveRemoteProvider(remoteProvider);
+    return remoteEventStorage.saveRemoteProvider(withStoredSecretKey(remoteProvider));
   }
 
   /**
@@ -128,6 +128,9 @@ public class AgendaRemoteEventServiceImpl implements AgendaRemoteEventService {
     RemoteProvider remoteProvider = remoteEventStorage.getRemoteProviderByName(remoteProviderName);
     if (remoteProvider == null) {
       throw new IllegalStateException("Remote provider not found with name " + remoteProviderName);
+    }
+    if (StringUtils.isBlank(secretKey)) {
+      return remoteProvider;
     }
     remoteProvider.setSecretKey(secretKey);
     return remoteEventStorage.saveRemoteProvider(remoteProvider);
@@ -204,5 +207,27 @@ public class AgendaRemoteEventServiceImpl implements AgendaRemoteEventService {
       remoteProvider = saveRemoteProvider(remoteProvider);
     }
     return remoteProvider;
+  }
+
+  /**
+   * @return the given provider when it carries a secret, else a copy of it with
+   *         the stored one, found by the provider's id, or by its name when it
+   *         has no id
+   */
+  private RemoteProvider withStoredSecretKey(RemoteProvider remoteProvider) {
+    if (StringUtils.isNotBlank(remoteProvider.getSecretKey())) {
+      return remoteProvider;
+    }
+    RemoteProvider stored = remoteProvider.getId() > 0 ? remoteEventStorage.getRemoteProviderById(remoteProvider.getId())
+                                                       : remoteEventStorage.getRemoteProviderByName(remoteProvider.getName());
+    if (stored == null) {
+      return remoteProvider;
+    }
+    return new RemoteProvider(remoteProvider.getId(),
+                              remoteProvider.getName(),
+                              remoteProvider.getApiKey(),
+                              stored.getSecretKey(),
+                              remoteProvider.isEnabled(),
+                              remoteProvider.getOauth());
   }
 }

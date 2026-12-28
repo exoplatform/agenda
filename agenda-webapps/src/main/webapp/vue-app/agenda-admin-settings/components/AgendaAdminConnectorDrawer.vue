@@ -83,9 +83,12 @@
               :readonly="!secretEditing"
               :placeholder="$t('agenda.connectorSecretApiKey')"
               :aria-label="$t('agenda.connectorSecretApiKey')"
+              :hint="connector.secretKeyStored ? $t('agenda.connectorSecretKeyStored') : ''"
+              persistent-hint
               class="width-auto flex-grow-1 mt-3 mb-7 pt-0"
               name="agendaConnectorSecretKey"
               type="text"
+              autocomplete="off"
               maxlength="1000"
               outlined
               dense>
@@ -152,7 +155,7 @@ export default {
     /**
      * Opens the drawer on a connector, editing local copies of its
      * credentials — a key not confirmed with its own tick leaves the stored
-     * value untouched.
+     * value untouched. The secret's field opens empty.
      *
      * @param {Object} connector the built-in connector of the clicked row
      * @returns {void}
@@ -160,7 +163,7 @@ export default {
     open(connector) {
       this.connector = connector;
       this.apiKey = connector.apiKey || '';
-      this.secretKey = connector.secretKey || '';
+      this.secretKey = '';
       this.apiEditing = false;
       this.secretEditing = false;
       this.$refs.agendaConnectorDrawer.open();
@@ -203,15 +206,22 @@ export default {
     /**
      * Toggles the secret key edition: a first click makes the field
      * editable, a second one confirms it through the key's own save endpoint
-     * and reflects the stored result on the table row.
+     * and reflects the stored result on the table row. Confirming an empty field
+     * only leaves the edition: the stored secret stays.
      *
      * @returns {void}
      */
     editSecretKey() {
       if (this.secretEditing) {
+        if (!this.secretKey.trim()) {
+          this.secretKey = '';
+          this.secretEditing = false;
+          return;
+        }
         this.$settingsService.saveRemoteProviderSecretKey(this.connector.name, this.secretKey)
           .then(result => {
             Object.assign(this.connector, result);
+            this.secretKey = '';
             this.$root.$emit('alert-message', this.$t('agenda.connectors.drawer.save.success'), 'success');
           })
           .catch(() => this.$root.$emit('alert-message', this.$t('agenda.connectors.drawer.save.error'), 'error'))

@@ -10,8 +10,11 @@ import org.junit.Test;
 
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.plugin.RemoteProviderDefinitionPlugin;
+import org.exoplatform.commons.persistence.impl.EntityManagerService;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
+
+import io.meeds.commons.utils.StringEncryptedConverter;
 
 public class AgendaRemoteEventServiceTest extends BaseAgendaEventTest {
 
@@ -160,5 +163,95 @@ public class AgendaRemoteEventServiceTest extends BaseAgendaEventTest {
     RemoteProvider remoteProvider = agendaRemoteEventService.saveRemoteProviderApiKey("testProviderSecretKey", "secret key");
     assertNotNull(remoteProvider);
     assertEquals("secret key", remoteProvider.getApiKey());
+  }
+
+  @Test
+  public void testABlankSecretKeyKeepsTheStoredOne() {
+    agendaRemoteEventService.saveRemoteProvider(new RemoteProvider(0, "keptSecretProvider", "key", "stored secret", true, true));
+
+    for (String blank : new String[] { null, "", "   " }) {
+      RemoteProvider answer = agendaRemoteEventService.saveRemoteProviderSecretKey("keptSecretProvider", blank);
+      assertEquals("stored secret", answer.getSecretKey());
+      assertEquals("stored secret", serverRead("keptSecretProvider").getSecretKey());
+    }
+
+    agendaRemoteEventService.saveRemoteProviderStatus("keptSecretProvider", false, true);
+    agendaRemoteEventService.saveRemoteProviderApiKey("keptSecretProvider", "another key");
+    assertEquals("stored secret", serverRead("keptSecretProvider").getSecretKey());
+
+    agendaRemoteEventService.saveRemoteProviderSecretKey("keptSecretProvider", "new secret");
+    assertEquals("new secret", serverRead("keptSecretProvider").getSecretKey());
+  }
+
+  @Test
+  public void testSavingByIdACopyWithoutItsSecretKeepsTheStoredOne() {
+    RemoteProvider saved = agendaRemoteEventService.saveRemoteProvider(new RemoteProvider(0,
+                                                                                          "savedByIdProvider",
+                                                                                          "key",
+                                                                                          "stored secret",
+                                                                                          true,
+                                                                                          true));
+    RemoteProvider copy = saved.withoutSecretKey();
+    copy.setName("renamedProvider");
+    copy.setApiKey("another key");
+
+    agendaRemoteEventService.saveRemoteProvider(copy);
+
+    assertEquals("stored secret", serverRead("renamedProvider").getSecretKey());
+    assertEquals("another key", serverRead("renamedProvider").getApiKey());
+    assertNull(copy.getSecretKey());
+  }
+
+  @Test
+  public void testSavingByNameWithoutASecretKeepsTheStoredOne() {
+    agendaRemoteEventService.saveRemoteProvider(new RemoteProvider(0, "savedByNameProvider", "key", "stored secret", true, true));
+
+    agendaRemoteEventService.saveRemoteProvider(new RemoteProvider(0, "savedByNameProvider", "another key", " ", true, true));
+
+    assertEquals("stored secret", serverRead("savedByNameProvider").getSecretKey());
+    assertEquals("another key", serverRead("savedByNameProvider").getApiKey());
+  }
+
+  @Test
+  public void testTheSecretIsStoredEncrypted() {
+    RemoteProvider saved = agendaRemoteEventService.saveRemoteProvider(new RemoteProvider(0,
+                                                                                          "encryptedSecretProvider",
+                                                                                          "key",
+                                                                                          "connector secret",
+                                                                                          true,
+                                                                                          true));
+
+    restartTransaction();
+    Object stored = container.getComponentInstanceOfType(EntityManagerService.class)
+                             .getEntityManager()
+                             .createNativeQuery("SELECT SECRET_KEY FROM EXO_AGENDA_REMOTE_PROVIDER WHERE AGENDA_PROVIDER_ID = "
+                                 + saved.getId())
+                             .getSingleResult();
+    assertNotEquals("connector secret", stored);
+    assertEquals("connector secret", StringEncryptedConverter.getCodec().decode((String) stored));
+    assertEquals("connector secret", serverRead("encryptedSecretProvider").getSecretKey());
+  }
+
+  @Test
+  public void testAProviderCopyWithoutItsSecret() {
+    RemoteProvider provider = new RemoteProvider(1, "copiedProvider", "key", "a secret", true, true);
+    assertFalse(provider.toString().contains("a secret"));
+
+    RemoteProvider copy = provider.withoutSecretKey();
+    assertNull(copy.getSecretKey());
+    assertTrue(copy.isSecretKeyStored());
+    assertTrue(copy.withoutSecretKey().isSecretKeyStored());
+    assertEquals("key", copy.getApiKey());
+    assertEquals("a secret", provider.getSecretKey());
+
+    assertFalse(new RemoteProvider(1, "copiedProvider", "key", "", true, true).withoutSecretKey().isSecretKeyStored());
+  }
+
+  private RemoteProvider serverRead(String name) {
+    return agendaRemoteEventService.getRemoteProviders()
+                                   .stream()
+                                   .filter(provider -> StringUtils.equals(provider.getName(), name))
+                                   .findFirst()
+                                   .orElseThrow();
   }
 }
