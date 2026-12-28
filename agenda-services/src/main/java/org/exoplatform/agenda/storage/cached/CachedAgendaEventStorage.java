@@ -21,9 +21,11 @@ import java.util.Collection;
 import java.util.List;
 
 import org.exoplatform.agenda.dao.*;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.storage.AgendaEventStorage;
 import org.exoplatform.agenda.util.DecideContext;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.commons.cache.future.FutureExoCache;
 import org.exoplatform.commons.cache.future.Loader;
 import org.exoplatform.services.cache.*;
@@ -71,7 +73,18 @@ public class CachedAgendaEventStorage extends AgendaEventStorage {
       DecideContext.recordEvent(eventId);
       return super.getEventById(eventId);
     }
-    Event event = this.eventFutureCache.get(null, eventId);
+    Event event;
+    try {
+      event = this.eventFutureCache.get(null, eventId);
+    } catch (IllegalStateException e) {
+      // The cache wraps what its loader throws: an unreadable series is told
+      // as such, as the plain storage tells it
+      UncomputableRecurrenceException uncomputable = RecurrenceRules.findUncomputable(e);
+      if (uncomputable == null) {
+        throw e;
+      }
+      throw uncomputable;
+    }
     return event == null ? null : event.clone();
   }
 

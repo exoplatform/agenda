@@ -31,6 +31,7 @@ import org.exoplatform.agenda.constant.*;
 import org.exoplatform.agenda.exception.AgendaException;
 import org.exoplatform.agenda.exception.AgendaExceptionType;
 import org.exoplatform.agenda.exception.CapacityBelowAcceptedException;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.CalendarEditorChange;
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.model.Calendar;
@@ -38,6 +39,7 @@ import org.exoplatform.agenda.search.AgendaSearchConnector;
 import org.exoplatform.agenda.storage.AgendaEventStorage;
 import org.exoplatform.agenda.util.AgendaDateUtils;
 import org.exoplatform.agenda.util.DecideContext;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.services.listener.ListenerService;
@@ -323,15 +325,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (event.getStatus() == null) {
       event.setStatus(EventStatus.CONFIRMED);
     }
-    EventRecurrence recurrence = event.getRecurrence();
-    if (recurrence != null) {
-      if (recurrence.getFrequency() == null) {
-        throw new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_FREQUENCY_MANDATORY);
-      }
-      if (recurrence.getInterval() <= 0) {
-        throw new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_INTERVAL_MANDATORY);
-      }
-    }
+    RecurrenceRules.checkMandatory(event.getRecurrence());
     checkCapacityValue(event.getCapacity());
 
     Identity userIdentity = identityManager.getIdentity(String.valueOf(userIdentityId));
@@ -360,6 +354,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (occurrence != null && occurrence.getId() != null) {
       event.setRecurrence(null);
     }
+    RecurrenceRules.check(event);
 
     if (parentEvent != null && occurrence != null && occurrence.getId() != null) {
       // "This occurrence only" saved on a date that had no row of its own when
@@ -1464,6 +1459,31 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     return StringUtils.equals(before.getRrule(), after.getRrule());
   }
 
+  /** Whether a full save keeps the rule, the dates and the zone of a series */
+  private boolean keepsTheStoredDates(Event storedEvent, Event event) {
+    EventRecurrence before = storedEvent.getRecurrence();
+    EventRecurrence after = event.getRecurrence();
+    if (before == null || after == null || event.getStart() == null || event.getEnd() == null
+        || storedEvent.isAllDay() != event.isAllDay() || !Objects.equals(storedEvent.getTimeZoneId(), event.getTimeZoneId())) {
+      return false;
+    }
+    boolean sameDates = event.isAllDay() ? storedEvent.getStart().toLocalDate().equals(event.getStart().toLocalDate())
+        && storedEvent.getEnd().toLocalDate().equals(event.getEnd().toLocalDate())
+                                         : isSameInstant(storedEvent.getStart(), event.getStart())
+                                             && isSameInstant(storedEvent.getEnd(), event.getEnd());
+    return sameDates && before.getFrequency() == after.getFrequency() && before.getInterval() == after.getInterval()
+        && before.getCount() == after.getCount() && Objects.equals(before.getUntil(), after.getUntil())
+        && sameValues(before.getBySecond(), after.getBySecond()) && sameValues(before.getByMinute(), after.getByMinute())
+        && sameValues(before.getByHour(), after.getByHour()) && sameValues(before.getByDay(), after.getByDay())
+        && sameValues(before.getByMonthDay(), after.getByMonthDay()) && sameValues(before.getByYearDay(), after.getByYearDay())
+        && sameValues(before.getByWeekNo(), after.getByWeekNo()) && sameValues(before.getByMonth(), after.getByMonth())
+        && sameValues(before.getBySetPos(), after.getBySetPos());
+  }
+
+  private boolean sameValues(List<String> first, List<String> second) {
+    return Objects.equals(first == null ? List.of() : first, second == null ? List.of() : second);
+  }
+
   /**
    * @param first a moment, or null
    * @param second another moment, or null
@@ -1775,6 +1795,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     }
     ZonedDateTime splitFrom = splitDateOf(series, requestedSplitFrom);
     Event continuation = toContinuation(series, split.event(), split.readZone(), splitFrom, calendar, userIdentityId);
+    // Before anything computes its dates
+    RecurrenceRules.check(continuation);
     boolean keepsTheDates = keepsTheDates(series, continuation, splitFrom);
     Set<Long> removedIdentityIds = split.removedIdentityIds() == null ? Collections.emptySet() : split.removedIdentityIds();
     List<Long> addedIdentityIds = split.addedIdentityIds() == null ? Collections.emptyList() : split.addedIdentityIds();
@@ -1928,12 +1950,6 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     }
     EventRecurrence recurrence = edits.getRecurrence() == null ? series.getRecurrence().clone()
                                                                : edits.getRecurrence().clone();
-    if (recurrence.getFrequency() == null) {
-      throw new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_FREQUENCY_MANDATORY);
-    }
-    if (recurrence.getInterval() <= 0) {
-      throw new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_INTERVAL_MANDATORY);
-    }
     if (edits.getRecurrence() == null) {
       // The series' own rule follows a first date moved to another day, in
       // the shapes movePatternDay moves: the day of the split date moves,
@@ -2582,15 +2598,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       event.setStatus(EventStatus.CONFIRMED);
     }
 
-    EventRecurrence recurrence = event.getRecurrence();
-    if (recurrence != null) {
-      if (recurrence.getFrequency() == null) {
-        throw new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_FREQUENCY_MANDATORY);
-      }
-      if (recurrence.getInterval() <= 0) {
-        throw new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_INTERVAL_MANDATORY);
-      }
-    }
+    RecurrenceRules.checkMandatory(event.getRecurrence());
     checkCapacityValue(event.getCapacity());
 
     Identity userIdentity = identityManager.getIdentity(String.valueOf(userIdentityId));
@@ -2644,6 +2652,15 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     }
 
     adjustEventDatesForWrite(event);
+    if (keepsTheStoredDates(storedEvent, event)) {
+      // A save that rewrites neither the rule nor its dates is not checked, as a
+      // patch that moves no date; the series keeps its stored start and end when
+      // its rule can't be computed
+      event.getRecurrence().setOverallStart(storedEvent.getRecurrence().getOverallStart());
+      event.getRecurrence().setOverallEnd(storedEvent.getRecurrence().getOverallEnd());
+    } else {
+      RecurrenceRules.check(event);
+    }
 
     boolean decidesCapacity = reachesCapacity(storedEvent, toEventToUpdate(event, storedEvent, calendar, userIdentityId));
     EventSave save = new EventSave(attendees,
@@ -2966,6 +2983,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     if (event.getStart().isAfter(event.getEnd())) {
       throw new AgendaException(AgendaExceptionType.EVENT_START_DATE_BEFORE_END_DATE);
+    }
+    // A patch that moves the dates of a series is checked; one that cancels it
+    // or changes something else is not, and keeps the dates it has when its
+    // stored rule can't be computed
+    if (movesTheDates(fields.keySet()) && event.getStatus() != EventStatus.CANCELLED) {
+      RecurrenceRules.checkComputable(event);
     }
 
     // Both checks below are evaluated after the field loop, on the calendar the
@@ -4189,29 +4212,44 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     List<EventSearchResult> searchResults = agendaSearchConnector.search(filter);
     final ZoneId timeZone = filter.getUserTimeZone();
-    return searchResults.stream().map(event -> maskSearchResult(event, sharedCalendarIds, filter.getCurrentUserId())).map(event -> {
-      if (event.isRecurrent()) {
-        Event recurrentEvent = agendaEventStorage.getEventById(event.getId());
-        ZonedDateTime today = ZonedDateTime.now().toLocalDate().atStartOfDay(timeZone);
-        List<Event> occurrences = getEventOccurrencesInPeriod(recurrentEvent, today, null, timeZone, 10);
-        if (occurrences == null || occurrences.isEmpty()) {
-          occurrences = getEventOccurrencesInPeriod(recurrentEvent, recurrentEvent.getStart(), today, timeZone, 10);
-          Collections.reverse(occurrences);
+    return searchResults.stream().map(event -> {
+      try {
+        EventSearchResult result = maskSearchResult(event, sharedCalendarIds, filter.getCurrentUserId());
+        if (result.isRecurrent()) {
+          showOccurrenceNearToday(result, timeZone);
         }
-
-        if (occurrences != null && !occurrences.isEmpty()) {
-          Event occurrenceEvent = occurrences.get(0);
-          if (occurrenceEvent.getOccurrence().isExceptional() && !event.isMasked()) {
-            event.setSummary(occurrenceEvent.getSummary());
-            event.setDescription(occurrenceEvent.getDescription());
-            event.setLocation(occurrenceEvent.getLocation());
-          }
-          event.setStart(occurrenceEvent.getStart());
-          event.setEnd(occurrenceEvent.getEnd());
-        }
+        return result;
+      } catch (UncomputableRecurrenceException e) {
+        RecurrenceRules.reportLeftOut(e);
+        return null;
       }
-      return event;
-    }).collect(Collectors.toList());
+    }).filter(Objects::nonNull).collect(Collectors.toList());
+  }
+
+  /**
+   * Gives a series found by a search the dates, and the details when they
+   * are its own, of its next occurrence, or of its last one when it has none
+   * left.
+   */
+  private void showOccurrenceNearToday(EventSearchResult event, ZoneId timeZone) {
+    Event recurrentEvent = agendaEventStorage.getEventById(event.getId());
+    ZonedDateTime today = ZonedDateTime.now().toLocalDate().atStartOfDay(timeZone);
+    List<Event> occurrences = getEventOccurrencesInPeriod(recurrentEvent, today, null, timeZone, 10);
+    if (occurrences == null || occurrences.isEmpty()) {
+      occurrences = getEventOccurrencesInPeriod(recurrentEvent, recurrentEvent.getStart(), today, timeZone, 10);
+      Collections.reverse(occurrences);
+    }
+
+    if (occurrences != null && !occurrences.isEmpty()) {
+      Event occurrenceEvent = occurrences.get(0);
+      if (occurrenceEvent.getOccurrence().isExceptional() && !event.isMasked()) {
+        event.setSummary(occurrenceEvent.getSummary());
+        event.setDescription(occurrenceEvent.getDescription());
+        event.setLocation(occurrenceEvent.getLocation());
+      }
+      event.setStart(occurrenceEvent.getStart());
+      event.setEnd(occurrenceEvent.getEnd());
+    }
   }
 
   /**
@@ -4310,6 +4348,11 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     event.setAllDay(dateOption.isAllDay());
     event.setStatus(EventStatus.CONFIRMED);
     event.setModifierId(userIdentityId);
+    try {
+      RecurrenceRules.checkComputable(event);
+    } catch (AgendaException e) {
+      throw new IllegalStateException(e.getAgendaExceptionType().getMessage(), e);
+    }
 
     Event updatedEvent = agendaEventStorage.updateEvent(event);
 
@@ -4558,7 +4601,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                     ZoneId timeZone,
                                     boolean ignoreComputeOccurrences,
                                     int limit) {
-    List<Event> events = eventIds.stream().map(this::getEventById).collect(Collectors.toList());
+    List<Event> events = eventIds.stream()
+                                 .map(this::getReadableEvent)
+                                 .filter(Objects::nonNull)
+                                 .collect(Collectors.toList());
     events.forEach(event -> {
       if (event.getRecurrence() == null || event.getTimeZoneId() == null) {
         // Adjust event for recurrent events after computing
@@ -4570,6 +4616,25 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       }
     });
     return computeRecurrentEvents(events, startMinusADay, endPlusADay, timeZone, ignoreComputeOccurrences, limit);
+  }
+
+  /**
+   * @param eventId an event of a list
+   * @return the event, or null when its series can't be read: the list is
+   *         given without it
+   */
+  private Event getReadableEvent(long eventId) {
+    try {
+      Event event = getEventById(eventId);
+      if (event != null && event.getParentId() > 0) {
+        // A stored date of a series is answered with its series
+        getEventById(event.getParentId());
+      }
+      return event;
+    } catch (UncomputableRecurrenceException e) {
+      RecurrenceRules.reportLeftOut(e);
+      return null;
+    }
   }
 
   private List<Event> computeEventsProperties(List<Long> eventIds,
@@ -5102,6 +5167,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     return agendaEventStorage.findExceptionalOccurrence(parentEvent, occurrenceId) != null;
   }
 
+  /** Whether a patch of these fields moves the dates of an event */
+  private static boolean movesTheDates(Set<String> fieldNames) {
+    return fieldNames.contains("start") || fieldNames.contains("end") || fieldNames.contains("allDay")
+        || fieldNames.contains("timeZoneId");
+  }
+
   /**
    * Applies one patched field to an event, without storing it. The caller has
    * already checked that the user may update the event; moving it to another
@@ -5321,9 +5392,13 @@ public class AgendaEventServiceImpl implements AgendaEventService {
         if (userTimezone == null) {
           userTimezone = ZoneOffset.UTC;
         }
-        List<Event> occurrences = getEventOccurrencesInPeriod(event, start, end, userTimezone, limit);
-        if (occurrences != null && !occurrences.isEmpty()) {
-          computedEvents.addAll(occurrences);
+        try {
+          List<Event> occurrences = getEventOccurrencesInPeriod(event, start, end, userTimezone, limit);
+          if (occurrences != null && !occurrences.isEmpty()) {
+            computedEvents.addAll(occurrences);
+          }
+        } catch (UncomputableRecurrenceException e) {
+          RecurrenceRules.reportLeftOut(e);
         }
       }
     }
