@@ -321,6 +321,36 @@ public class Utils {
   }
 
   /**
+   * The ids of the dates a series gives from one day to another, the days read
+   * in its time zone: the dates {@link #getOccurrences} would give there,
+   * computed without their occurrences.
+   *
+   * @param series the series
+   * @param from the first day
+   * @param to the last day
+   * @return the ids
+   * @throws UncomputableRecurrenceException when the calendar library refuses
+   *           the recurrence
+   */
+  public static List<ZonedDateTime> getOccurrenceIds(Event series, LocalDate from, LocalDate to) {
+    ZoneId timeZone = series.getTimeZoneId();
+    TimeZone ical4jTimezone = getICalTimeZone(timeZone);
+    boolean allDay = series.isAllDay();
+    ZonedDateTime startTime = allDay ? series.getStart().toLocalDate().atStartOfDay(timeZone) : series.getStart();
+    DateTime seed = new DateTime(Date.from(startTime.toInstant()));
+    seed.setTimeZone(ical4jTimezone);
+    Recur recur = computed(series, () -> getICalendarRecur(series.getRecurrence(), timeZone));
+    DateTime periodStart = new DateTime(Date.from(from.atStartOfDay(timeZone).toInstant()));
+    periodStart.setTimeZone(ical4jTimezone);
+    DateTime periodEnd = new DateTime(Date.from(to.atStartOfDay(timeZone).plusDays(1).minusSeconds(1).toInstant()));
+    periodEnd.setTimeZone(ical4jTimezone);
+    DateList dates = computed(series, () -> recur.getDates(seed, periodStart, periodEnd, null));
+    return dates.stream()
+                .map(date -> getOccurrenceId(allDay, (DateTime) date, timeZone))
+                .toList();
+  }
+
+  /**
    * Runs one step of the computation of a series' dates.
    *
    * @param event the series

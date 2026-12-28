@@ -170,6 +170,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
 
   private static final String                MSG_RECURRENCE_NOT_COMPUTABLE        = "This recurrence can't be computed.";
 
+  private static final String                MSG_RECURRENCE_TOO_MANY_DATES        =
+                                                                           "This recurrence gives too many dates. Reduce the number of occurrences or set an end date.";
+
   private static final ZoneOffset            TIMEZONE                             = ZoneOffset.UTC;
 
   private static final int                   MAX_LIMIT                            = 100;
@@ -743,6 +746,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private static AgendaException toToolFailure(AgendaException e) {
     if (e.getAgendaExceptionType() == AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE) {
       throw new IllegalArgumentException(MSG_RECURRENCE_NOT_COMPUTABLE, e);
+    }
+    if (e.getAgendaExceptionType() == AgendaExceptionType.EVENT_RECURRENCE_TOO_MANY_DATES) {
+      throw new IllegalArgumentException(MSG_RECURRENCE_TOO_MANY_DATES, e);
     }
     return e;
   }

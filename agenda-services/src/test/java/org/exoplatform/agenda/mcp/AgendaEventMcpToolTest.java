@@ -873,6 +873,34 @@ class AgendaEventMcpToolTest {
   }
 
   @Test
+  void createAgendaEventWithARecurrenceOfTooManyDatesSaysSo() throws Exception {
+    when(userAcl.hasPermission(any(),
+                               eq(String.valueOf(SPACE_ID)),
+                               any(),
+                               any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    when(agendaEventService.createEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), eq(USER_IDENTITY_ID)))
+        .thenThrow(new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_TOO_MANY_DATES));
+
+    IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+                                                    () -> tool.createAgendaEvent(SPACE_ID,
+                                                                                 "Kickoff",
+                                                                                 null,
+                                                                                 null,
+                                                                                 "2026-07-20T09:00:00Z",
+                                                                                 "2026-07-20T10:00:00Z",
+                                                                                 null,
+                                                                                 "daily",
+                                                                                 1,
+                                                                                 null,
+                                                                                 5,
+                                                                                 null,
+                                                                                 null));
+
+    assertEquals("This recurrence gives too many dates. Reduce the number of occurrences or set an end date.", refusal.getMessage());
+  }
+
+  @Test
   void updateAgendaEventWithARecurrenceThatCantBeComputedSaysSo() throws Exception {
     when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);

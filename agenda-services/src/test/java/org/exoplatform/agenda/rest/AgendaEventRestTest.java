@@ -523,8 +523,17 @@ class AgendaEventRestTest {
    */
   @Test
   void aSaveWithARecurrenceThatCantBeComputedGetsBadRequestWithItsMessageCode() throws Exception {
+    assertEverySaveAnswersBadRequest(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE, "agenda.recurrence.notComputable");
+  }
+
+  @Test
+  void aSaveWithARecurrenceOfTooManyDatesGetsBadRequestWithItsMessageCode() throws Exception {
+    assertEverySaveAnswersBadRequest(AgendaExceptionType.EVENT_RECURRENCE_TOO_MANY_DATES, "agenda.recurrence.tooManyDates");
+  }
+
+  private void assertEverySaveAnswersBadRequest(AgendaExceptionType type, String messageCode) throws Exception {
     stubCalendarOwner();
-    AgendaException refusal = new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE);
+    AgendaException refusal = new AgendaException(type);
     Event storedEvent = new Event();
     storedEvent.setId(EVENT_ID);
     storedEvent.setCalendarId(CALENDAR_ID);
@@ -537,7 +546,7 @@ class AgendaEventRestTest {
     Mockito.doThrow(refusal)
            .when(agendaEventService)
            .updateEventFields(eq(EVENT_ID), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyLong());
-    Mockito.doThrow(new IllegalStateException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE.getMessage(), refusal))
+    Mockito.doThrow(new IllegalStateException(type.getMessage(), refusal))
            .when(agendaEventService)
            .selectEventDateOption(EVENT_ID, 10L, USER_IDENTITY_ID);
 
@@ -548,7 +557,7 @@ class AgendaEventRestTest {
 
     for (Response response : responses) {
       assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
-      assertEquals("agenda.recurrence.notComputable", response.getEntity());
+      assertEquals(messageCode, response.getEntity());
     }
   }
 

@@ -30,12 +30,15 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
+
+import net.fortuna.ical4j.model.Recur;
 
 import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.util.CalendarFeedParser.ImportedEvent;
@@ -389,6 +392,74 @@ class CalendarFeedParserTest {
                                                                            "UID:one@test",
                                                                            "DTSTART:20260301T090000Z",
                                                                            "END:VEVENT")));
+
+    assertEquals(List.of("one@test|"), parsed.events().stream().map(ImportedEvent::key).toList());
+    assertTrue(parsed.truncated());
+  }
+
+  /**
+   * Next to a month day, a week day listed several times counts as many times:
+   * 31 month days x 33 Mondays are 1,023 candidates a step.
+   *
+   * @throws Exception when refused
+   */
+  @Test
+  void aWeekDayListedSeveralTimesIsCountedAsManyTimes() throws Exception {
+    ParsedCalendar parsed = parse(calendar("BEGIN:VEVENT",
+                                           "UID:listed@test",
+                                           "DTSTART:20260105T090000Z",
+                                           "RRULE:FREQ=MONTHLY;BYMONTHDAY=" + numbers(1, 31) + ";BYDAY="
+                                               + String.join(",", Collections.nCopies(33, "MO")),
+                                           "END:VEVENT",
+                                           "BEGIN:VEVENT",
+                                           "UID:one@test",
+                                           "DTSTART:20260301T090000Z",
+                                           "END:VEVENT"));
+
+    assertEquals(List.of("one@test|"), parsed.events().stream().map(ImportedEvent::key).toList());
+    assertTrue(parsed.truncated());
+  }
+
+  /**
+   * With week numbers, the week days are those of each week listed: 41 weeks x
+   * 5 days are 205 candidates a step, and the series is read.
+   *
+   * @throws Exception when refused
+   */
+  @Test
+  void withWeekNumbersTheWeekDaysAreThoseOfEachWeek() throws Exception {
+    String rule = "FREQ=YEARLY;BYWEEKNO=" + numbers(1, 41) + ";BYDAY=MO,TU,WE,TH,FR";
+    assertEquals(205d, CalendarFeedParser.candidatesPerStep(new Recur(rule)), 0d);
+
+    ParsedCalendar parsed = parse(calendar("BEGIN:VEVENT",
+                                           "UID:weeks@test",
+                                           "DTSTART:20260105T090000Z",
+                                           "RRULE:" + rule,
+                                           "END:VEVENT"));
+
+    assertFalse(parsed.events().isEmpty());
+    assertFalse(parsed.truncated());
+  }
+
+  /**
+   * By the hour with a month, each step gives the week days of the whole month:
+   * 7 week days x 5 x 29 minutes are 1,015 candidates.
+   *
+   * @throws Exception when refused
+   */
+  @Test
+  void byTheHourWithAMonthTheWeekDaysAreThoseOfTheMonth() throws Exception {
+    assertEquals(35d, CalendarFeedParser.candidatesPerStep(new Recur("FREQ=HOURLY;BYMONTH=3;BYDAY=MO,TU,WE,TH,FR,SA,SU")), 0d);
+    assertEquals(7d, CalendarFeedParser.candidatesPerStep(new Recur("FREQ=HOURLY;BYDAY=MO,TU,WE,TH,FR,SA,SU")), 0d);
+    ParsedCalendar parsed = parse(calendar("BEGIN:VEVENT",
+                                           "UID:hours@test",
+                                           "DTSTART:20260101T090000Z",
+                                           "RRULE:FREQ=HOURLY;BYMONTH=3;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYMINUTE=" + numbers(0, 28),
+                                           "END:VEVENT",
+                                           "BEGIN:VEVENT",
+                                           "UID:one@test",
+                                           "DTSTART:20260301T090000Z",
+                                           "END:VEVENT"));
 
     assertEquals(List.of("one@test|"), parsed.events().stream().map(ImportedEvent::key).toList());
     assertTrue(parsed.truncated());

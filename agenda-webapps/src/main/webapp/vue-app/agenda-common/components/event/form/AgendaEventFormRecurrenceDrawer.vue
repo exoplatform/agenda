@@ -84,6 +84,7 @@
                           :class="{'background-grey-primary': recurrentEventDate !== 'count'}"
                           type="number"
                           min="1"
+                          max="5000"
                           class="mx-3 pt-0 flex-shrink-1"
                           outlined
                           dense

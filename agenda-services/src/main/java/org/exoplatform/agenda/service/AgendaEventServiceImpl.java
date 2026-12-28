@@ -951,7 +951,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                          Event updatedSeries,
                                                          List<EventAttendee> previousSeriesAttendees,
                                                          List<EventConference> previousSeriesConferences,
-                                                         long modifierIdentityId) {
+                                                         long modifierIdentityId,
+                                                         SeriesGivenDates givenDates) {
     long seriesId = updatedSeries.getId();
     List<Event> occurrences = readExceptionalOccurrences(seriesId);
     if (occurrences.isEmpty()) {
@@ -994,6 +995,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     // A date over keeps its limit and its answers: a change of the series
     // decides nothing there
     SeriesDates seriesDates = new SeriesDates(storedSeries, () -> occurrences, ZonedDateTime.now(ZoneOffset.UTC));
+    if (datesOrRuleChanged) {
+      givenDates.cover(updatedSeries, occurrences);
+    }
     for (Event occurrence : occurrences) {
       long occurrenceEventId = occurrence.getId();
       if (occurrence.getOccurrence() == null || occurrence.getOccurrence().getId() == null) {
@@ -1001,7 +1005,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       }
       Event occurrenceBeforeMerge = occurrence.clone();
       ZonedDateTime occurrenceId = occurrence.getOccurrence().getId();
-      if (datesOrRuleChanged && !seriesStillProducesOccurrence(updatedSeries, occurrenceId)) {
+      if (datesOrRuleChanged && !givenDates.stillProduces(occurrenceId)) {
         // The one case where a date individually modified is dropped, and it
         // takes its attendees, their answers, its conferences and its reminders
         // with it: said here rather than left silent
@@ -1537,40 +1541,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * @param storedSeries the series before the change
    * @param updatedSeries the series after the change
    * @return whether the dates the change keeps are to be checked against the
-   *         new recurrence (seriesStillProducesOccurrence)
+   *         new recurrence ({@link SeriesGivenDates#stillProduces})
    */
   private boolean datesOrRuleChanged(Event storedSeries, Event updatedSeries) {
     return !sameRecurrenceRule(storedSeries, updatedSeries)
         || !isSameInstant(storedSeries.getStart(), updatedSeries.getStart())
         || !isSameInstant(storedSeries.getEnd(), updatedSeries.getEnd());
-  }
-
-  /**
-   * Whether the recurrence of the series still produces the date of a stored
-   * occurrence. Deleting a row is the consequence of answering no, so the match
-   * is the <strong>same predicate</strong> that decides elsewhere whether a row
-   * is recognised as the exception of a date — recognising a row and keeping it
-   * must never give opposite answers.
-   *
-   * @param series the series as it is being saved
-   * @param occurrenceId the date of the stored occurrence
-   * @return false when the new recurrence no longer produces that day
-   */
-  private boolean seriesStillProducesOccurrence(Event series, ZonedDateTime occurrenceId) {
-    if (series.getRecurrence() == null) {
-      return false;
-    }
-    LocalDate occurrenceDate = occurrenceId.withZoneSameInstant(ZoneOffset.UTC).toLocalDate();
-    // No limit: the three-day window bounds the expansion per frequency, not
-    // absolutely — three dates for a daily rule, 72 for an hourly one — and a
-    // cap sized for the first would silently answer no for the second, whose
-    // dates all fall on the first day. Answering no deletes a row, so the cap
-    // is the more expensive mistake of the two
-    List<Event> occurrences = Utils.getOccurrences(series, occurrenceDate.minusDays(1), occurrenceDate.plusDays(1), 0);
-    return occurrences != null && occurrences.stream().anyMatch(occurrence -> {
-      EventOccurrence computed = occurrence.getOccurrence();
-      return computed != null && computed.getId() != null && isSameOccurrenceDate(computed.getId(), occurrenceId);
-    });
   }
 
   /**
@@ -1638,7 +1614,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     // where the attendee service decides nothing: refused before the first
     // write, as a split refuses it, when one of them is from outside the
     // platform and such a date stays open on its own
-    checkExternalGuests(fromSeries, toSeries, attendeeService.getEventAttendees(toEventId).getEventAttendees(), fromDate);
+    SeriesGivenDates givenDates = new SeriesGivenDates(this::isSameOccurrenceDate);
+    checkExternalGuests(fromSeries,
+                        toSeries,
+                        attendeeService.getEventAttendees(toEventId).getEventAttendees(),
+                        fromDate,
+                        givenDates);
     // The occurrence tolerance rather than the UTC day: on the night daylight
     // saving starts, two daily dates 23 hours apart can share a UTC day, and
     // the one before the split, which the first series keeps producing, would
@@ -1672,7 +1653,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                               toSeries,
                                               attendeeService.getEventAttendees(fromEventId).getEventAttendees(),
                                               conferenceService.getEventConferences(fromEventId),
-                                              userIdentityId);
+                                              userIdentityId,
+                                              givenDates);
     List<Long> keptIds = new ArrayList<>(movedIds);
     keptIds.retainAll(agendaEventStorage.getExceptionalOccurenceIds(toEventId));
     removeContinuationRowsOfMovedDates(toSeries, keptIds);
@@ -1805,7 +1787,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     List<EventAttendee> rows = continuationRows(seriesId, splitFrom, addedIdentityIds, removedIdentityIds);
     // Every refusal comes before the first write
     checkSplitCapacity(series, continuation, rows, keepsTheDates, removedIdentityIds, splitFrom, confirmClose, calendar);
-    checkExternalGuests(series, continuation, rows, splitFrom);
+    checkExternalGuests(series, continuation, rows, splitFrom, new SeriesGivenDates(this::isSameOccurrenceDate));
     // The links the request names are checked like any other save's. With
     // none named, the continuation takes the series' links as each of its
     // dates does; AgendaEventConferenceServiceImpl#getEventConferences never
@@ -2793,7 +2775,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                           calendar,
                           true);
     }
-    checkExternalGuests(storedEvent, eventToUpdate, attendees, null);
+    SeriesGivenDates givenDates = new SeriesGivenDates(this::isSameOccurrenceDate);
+    checkExternalGuests(storedEvent, eventToUpdate, attendees, null, givenDates);
 
     AgendaEventModification eventModifications = new AgendaEventModification(eventId, event.getCalendarId(), userIdentityId);
     eventModifications.addModificationType(AgendaEventModificationType.UPDATED);
@@ -2860,7 +2843,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                 updatedEvent,
                                                 previousAttendees,
                                                 previousConferences,
-                                                userIdentityId);
+                                                userIdentityId,
+                                                givenDates);
     }
     // The waiting lists this limit gives seats to were promoted by the attendee
     // save above, after the ones the save removes, and on the dates a series
@@ -3090,7 +3074,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (reachesTheStoredDates) {
       // No attendee list travels on this path: a patch changes fields, never
       // the people invited
-      applySeriesChangeToExceptionalOccurrences(originalEvent, event, null, null, userIdentityId);
+      applySeriesChangeToExceptionalOccurrences(originalEvent,
+                                                event,
+                                                null,
+                                                null,
+                                                userIdentityId,
+                                                new SeriesGivenDates(this::isSameOccurrenceDate));
       if (SeatRule.capacityOf(originalEvent) != SeatRule.capacityOf(event)) {
         writeCapacityReachedDate(eventId);
       }
@@ -4002,7 +3991,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   private void checkExternalGuests(Event storedRow,
                                    Event rowToWrite,
                                    List<EventAttendee> attendees,
-                                   ZonedDateTime datesFrom) {
+                                   ZonedDateTime datesFrom,
+                                   SeriesGivenDates givenDates) {
     boolean move = rowToWrite.getId() > 0 && rowToWrite.getId() != storedRow.getId();
     if (!move && Boolean.TRUE.equals(rowToWrite.getOpen()) && Utils.holdsExternalGuest(identityManager, attendees)) {
       throw new IllegalArgumentException(Boolean.TRUE.equals(storedRow.getOpen()) ? Utils.EXTERNAL_GUEST_NOT_ALLOWED
@@ -4046,9 +4036,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       written.getRecurrence().setRrule(Utils.getICalendarRecur(written.getRecurrence(), written.getTimeZoneId()).toString());
     }
     boolean datesOrRuleChanged = datesOrRuleChanged(storedRow, written);
+    if (datesOrRuleChanged) {
+      givenDates.cover(rowToWrite, datesReached);
+    }
     if (datesReached.stream().anyMatch(date -> {
       if (date.getOccurrence() == null || date.getOccurrence().getId() == null
-          || datesOrRuleChanged && !seriesStillProducesOccurrence(rowToWrite, date.getOccurrence().getId())) {
+          || datesOrRuleChanged && !givenDates.stillProduces(date.getOccurrence().getId())) {
         return false;
       }
       Event merged = date.clone();
