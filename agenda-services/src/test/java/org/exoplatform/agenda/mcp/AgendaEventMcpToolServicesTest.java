@@ -498,6 +498,10 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     for (int i = 3; i < 7; i++) {
       hits.add(hit(listedEvent(firstDay, i)));
     }
+    // A series begun some days ago: its organiser's current answer is the one given from its second date
+    EventSearchResult seriesHit = hit(listedSeries(firstDay.minusDays(6)));
+    seriesHit.setRecurrent(true);
+    hits.add(seriesHit);
 
     assertEquals(fewReads, reads(() -> search.searchAgendaEvents("x", null, to, null)));
     clearInvocations(attendeeService, conferenceService);
@@ -509,12 +513,15 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     verify(attendeeService).getEventAttendeesByEventIds(readIds);
     verify(conferenceService).getEventConferencesByEventIds(readIds);
     verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(attendeeService, never()).getSeriesAttendees(anyLong());
     verify(conferenceService, never()).getEventConferences(anyLong());
+    assertEquals("each participant of a series is listed once", 2, answered.get(6).getAttendees().size());
+    assertEquals(EventAttendeeResponse.ACCEPTED, answered.get(6).getUserAnswer());
 
     doReturn(Map.of()).when(attendeeService).getEventAttendeesByEventIds(any());
     doReturn(Map.of()).when(conferenceService).getEventConferencesByEventIds(any());
     assertEquals(search.searchAgendaEvents("x", null, to, null), answered);
-    assertEquals(6, answered.size());
+    assertEquals(7, answered.size());
     assertTrue(answered.get(1).getAttendees().isEmpty());
     assertNull(answered.get(1).getConferenceUrl());
   }
@@ -530,7 +537,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /** A daily series whose organiser answered anew from its second date */
-  private void listedSeries(ZonedDateTime firstDay) throws Exception {
+  private Event listedSeries(ZonedDateTime firstDay) throws Exception {
     long organiserId = Long.parseLong(testuser1Identity.getId());
     ZonedDateTime start = firstDay.plusHours(2);
     Event series = newEventInstance(start, start.plusMinutes(30), false);
@@ -541,6 +548,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                                                          dates.get(1),
                                                          organiserId,
                                                          EventAttendeeResponse.ACCEPTED);
+    return agendaEventService.getEventById(seriesId);
   }
 
   private static List<Event> withMasked(List<Event> events, long maskedId) {

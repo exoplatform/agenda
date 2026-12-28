@@ -1742,10 +1742,11 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * an event or the row of a date its own rows. A user may hold several rows
    * of a series, each over a range of its dates.
    *
-   * @param event the event read
+   * @param event the event read, or a search hit
    * @param readAttendees attendees already read, keyed by event identifier. A
-   *          series read as a whole is always read again here, as is an event
-   *          the map doesn't hold
+   *          series found by a search is read from them; a series read as an
+   *          event is always read again here, as is an event the map doesn't
+   *          hold
    * @return its attendees, none for a masked event
    */
   private List<EventAttendee> getShownAttendees(Event event, Map<Long, EventAttendeeList> readAttendees) {
@@ -1755,15 +1756,19 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     }
     boolean computedOccurrence = isComputedOccurrence(event);
     long eventId = computedOccurrence ? event.getParentId() : event.getId();
+    EventAttendeeList eventAttendeeList = readAttendees.get(eventId);
+    // A search hit carries no recurrence, only whether it is a series
+    boolean seriesHit = event instanceof EventSearchResult hit && hit.isRecurrent();
     try {
-      if (!computedOccurrence && event.getRecurrence() != null) {
-        return agendaEventAttendeeService.getSeriesAttendees(eventId);
+      if (!computedOccurrence && (seriesHit || event.getRecurrence() != null)) {
+        return seriesHit && eventAttendeeList != null
+            ? agendaEventAttendeeService.getSeriesAttendees(eventId, eventAttendeeList.getEventAttendees())
+            : agendaEventAttendeeService.getSeriesAttendees(eventId);
       }
     } catch (ObjectNotFoundException e) {
       // The series was deleted since it was read
       return Collections.emptyList();
     }
-    EventAttendeeList eventAttendeeList = readAttendees.get(eventId);
     if (eventAttendeeList == null) {
       eventAttendeeList = agendaEventAttendeeService.getEventAttendees(eventId);
     }

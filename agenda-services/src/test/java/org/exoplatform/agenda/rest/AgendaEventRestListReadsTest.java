@@ -183,6 +183,7 @@ public class AgendaEventRestListReadsTest extends BaseAgendaEventTest {
       clearInvocations(attendeeService, conferenceService, remoteEventService);
       List<EventEntity> answered = listed(rest.getPendingEvents(null, 0, 100, "UTC", expand));
       assertNoReadEventByEvent();
+      verify(attendeeService, never()).getEventAttendeesByEventIds(any());
 
       assertEquals(expand,
                    oneByOne(withMasked(agendaEventService.getPendingEvents(null, inviteeId, UTC, 0, 100)), expand),
@@ -231,6 +232,7 @@ public class AgendaEventRestListReadsTest extends BaseAgendaEventTest {
       clearInvocations(attendeeService, conferenceService, remoteEventService);
       List<EventEntity> answered = listed(rest.getDatePolls(null, 0, 100, null, null, "UTC", expand));
       assertNoReadEventByEvent();
+      verify(attendeeService, never()).getEventAttendeesByEventIds(any());
 
       EventFilter filter = new EventFilter((List<Long>) null, 0, 100);
       assertEquals(expand,
