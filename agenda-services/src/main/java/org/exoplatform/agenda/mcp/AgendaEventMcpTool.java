@@ -1771,14 +1771,18 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   /**
    * The link that opens an event in the agenda. A date of a series without a
    * row of its own has no id, so its link names the series and the date; any
-   * other event is opened by its id.
+   * other event is opened by its id. A series found by a search opens at the
+   * date the search shows.
    *
-   * @param event a single event, a series, or a date of a series
+   * @param event a single event, a series, a date of a series, or a search
+   *          result
    * @return the absolute link
    * @throws ObjectNotFoundException when no link can be built for the event
    */
   private String getUrl(Event event) throws ObjectNotFoundException {
-    if (!isComputedOccurrence(event)) {
+    if (event instanceof EventSearchResult result && result.getShownDate() != null) {
+      return getUrl(result.getShownDate());
+    } else if (!isComputedOccurrence(event)) {
       return getUrl(event.getId());
     } else if (event.getOccurrence() == null || event.getOccurrence().getId() == null) {
       return getUrl(event.getParentId());

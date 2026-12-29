@@ -14,4 +14,11 @@ public class EventSearchResult extends Event {
 
   private boolean      recurrent;
 
+  /**
+   * The date of a series whose start and end this result shows, null for a
+   * single event or a series without any date. The result's own id stays the
+   * series'.
+   */
+  private Event        shownDate;
+
 }

@@ -4239,6 +4239,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
           }
           event.setStart(occurrenceEvent.getStart());
           event.setEnd(occurrenceEvent.getEnd());
+          event.setShownDate(occurrenceEvent);
         }
       }
       return event;

@@ -49,8 +49,11 @@ import org.exoplatform.agenda.model.AvailabilityConflicts;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventConference;
+import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.model.RemoteEvent;
+import org.exoplatform.agenda.search.AgendaSearchConnector;
 import org.exoplatform.agenda.service.AgendaAvailabilityService;
+import org.exoplatform.agenda.service.AgendaEventServiceImpl;
 import org.exoplatform.agenda.service.AgendaScheduleConflictServiceImpl;
 import org.exoplatform.agenda.service.BaseAgendaEventTest;
 import org.exoplatform.agenda.storage.AgendaEventConferenceStorage;
@@ -61,6 +64,7 @@ import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.profileproperty.ProfilePropertyService;
+import org.exoplatform.social.metadata.MetadataService;
 
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
@@ -76,6 +80,8 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   private static final String AGENDA_PAGE = System.getProperty("gatein.email.domain.url") + "portal/classic/agenda?";
 
   private AgendaEventMcpTool tool;
+
+  private AgendaSearchConnector searchConnector;
 
   /**
    * Builds the tool on the container's agenda services, as the current user
@@ -102,8 +108,22 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     PermanentLinkService permanentLinkService = mock(PermanentLinkService.class);
     when(permanentLinkService.getLink(any())).thenAnswer(invocation -> "portal/classic/agenda?eventId="
         + invocation.<PermanentLinkObject> getArgument(0).getObjectId());
+    // The search on the stored events, its index stubbed: each test says what it finds
+    searchConnector = mock(AgendaSearchConnector.class);
+    AgendaEventServiceImpl searchingEventService = new AgendaEventServiceImpl(agendaCalendarService,
+                                                                              agendaEventAttendeeService,
+                                                                              agendaEventConferenceService,
+                                                                              agendaEventReminderService,
+                                                                              agendaRemoteEventService,
+                                                                              agendaEventDatePollService,
+                                                                              searchConnector,
+                                                                              agendaEventStorage,
+                                                                              identityManager,
+                                                                              spaceService,
+                                                                              listenerService,
+                                                                              mock(MetadataService.class));
     tool = new AgendaEventMcpTool(agendaCalendarService,
-                                  agendaEventService,
+                                  searchingEventService,
                                   availabilityService,
                                   new AgendaScheduleConflictServiceImpl(agendaEventService, agendaEventAttendeeService),
                                   agendaEventConferenceService,
@@ -488,6 +508,58 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                                   .collect(Collectors.toMap(ScheduleConflictEventModel::getEventId, ScheduleConflictEventModel::getUrl));
 
     assertEquals(Map.of(seriesId, dateLink(seriesId, date), singleId, AGENDA_PAGE + "eventId=" + singleId), links);
+  }
+
+  /**
+   * A series found by a search is linked at the date the search shows, its
+   * first one here, and the next one without a row once that date has its own.
+   * The result still gives the series' id. A single event keeps the link by
+   * its id.
+   * Mutants: the link of the series; the series' first date whatever is shown.
+   *
+   * @throws Exception when an event can't be created or stored
+   */
+  @Test
+  public void aSeriesFoundByASearchHasALinkThatOpensTheShownDate() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    Event single = newEventInstance(start, start.plusHours(1), false);
+    single.setRecurrence(null);
+    single = createEvent(single, Long.parseLong(testuser1Identity.getId()));
+    List<ZonedDateTime> dates = occurrenceIds(series.getId());
+
+    when(searchConnector.search(any())).thenReturn(List.of(hit(series), hit(single)));
+    List<AgendaEventModel> found = tool.searchAgendaEvents("eventSummary", null, null, null);
+
+    assertEquals(2, found.size());
+    assertEquals(series.getId(), found.get(0).getId());
+    assertEquals(dateLink(series.getId(), dates.get(0)), found.get(0).getUrl());
+    assertEquals(start.toInstant(), openedStart(found.get(0).getUrl(), Long.parseLong(testuser1Identity.getId())).toInstant());
+    assertEquals(AGENDA_PAGE + "eventId=" + single.getId(), found.get(1).getUrl());
+
+    agendaEventService.saveEventExceptionalOccurrence(series.getId(), dates.get(0));
+    when(searchConnector.search(any())).thenReturn(List.of(hit(series)));
+    AgendaEventModel later = tool.searchAgendaEvents("eventSummary", null, null, null).get(0);
+
+    assertEquals(series.getId(), later.getId());
+    assertEquals(dates.get(1).toInstant(), AgendaDateUtils.parseRFC3339ToZonedDateTime(later.getStart(), ZoneOffset.UTC).toInstant());
+    assertEquals(dateLink(series.getId(), dates.get(1)), later.getUrl());
+  }
+
+  /**
+   * @param event a stored event
+   * @return it as the search's index gives it
+   */
+  private static EventSearchResult hit(Event event) {
+    EventSearchResult hit = new EventSearchResult();
+    hit.setId(event.getId());
+    hit.setCalendarId(event.getCalendarId());
+    hit.setCreatorId(event.getCreatorId());
+    hit.setSummary(event.getSummary());
+    hit.setStart(event.getStart());
+    hit.setEnd(event.getEnd());
+    hit.setRecurrent(event.getRecurrence() != null);
+    return hit;
   }
 
   /**
