@@ -1043,13 +1043,13 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
-   * A meeting cancelled by a user who may edit it is cancelled for everybody,
-   * who are told: it isn't only declined for that user (EXO-98666).
+   * A cancellation without a date neither cancels the meeting nor declines it;
+   * the deletion cancels it for everybody, who are told (EXO-98666).
    *
    * @throws Exception when the event can't be created or cancelled
    */
   @Test
-  public void aCancelledMeetingIsCancelledForEverybody() throws Exception {
+  public void aMeetingIsCancelledForEverybodyByItsDeletionOnly() throws Exception {
     long userId = Long.parseLong(testuser1Identity.getId());
     ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0);
     Event event = newEventInstance(start, start.plusHours(1), false);
@@ -1058,7 +1058,14 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     restartTransaction();
     clearInvocations(attendeeService);
 
-    tool.cancelAgendaEvent(eventId, null);
+    EventAttendeeResponse answer = agendaEventAttendeeService.getEventResponse(eventId, null, userId);
+    assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(eventId, null));
+    restartTransaction();
+    assertNotNull(agendaEventService.getEventById(eventId));
+    assertEquals(answer, agendaEventAttendeeService.getEventResponse(eventId, null, userId));
+    verify(attendeeService, never()).sendInvitations(any(), any(), any());
+
+    tool.deleteAgendaEvent(eventId);
     restartTransaction();
 
     assertNull("the meeting is still there for the others", agendaEventService.getEventById(eventId));
@@ -1085,9 +1092,13 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     long dateId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(14)).getId();
     agendaEventService.updateEventFields(dateId, Map.of("location", List.of("Own room")), false, false, userId);
     restartTransaction();
+    clearInvocations(attendeeService);
 
     tool.deleteAgendaEvent(dateId);
     restartTransaction();
+    verify(attendeeService, times(1)).sendInvitations(any(),
+                                                      any(),
+                                                      argThat(m -> m.hasModification(AgendaEventModificationType.DELETED)));
 
     Event date = agendaEventService.getEventOccurrence(seriesId, start.plusDays(14), ZoneOffset.UTC, userId);
     assertTrue("the series' normal date came back", date == null || date.getStatus() == EventStatus.CANCELLED);

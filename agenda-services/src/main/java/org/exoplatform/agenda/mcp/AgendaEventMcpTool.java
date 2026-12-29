@@ -179,6 +179,12 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private static final String                MSG_NO_SUCH_DATE                     =
                                                                   "Event with id %s has no date on %s: nothing was cancelled. Read its dates first";
 
+  private static final String                MSG_NO_DATE_TO_CANCEL                =
+                                                                          "Nothing was changed: no date was given, and only one date of a repeated meeting is cancelled this way. A whole meeting is cancelled for everybody by deleting it, which the user has to approve";
+
+  private static final String                MSG_NOT_ALLOWED_TO_CANCEL            =
+                                                                              "Nothing was changed: the user may not edit this meeting, so they can't cancel it. If they are invited, they can only decline it for themselves; declining from one date of a series on also declines every later date";
+
   private static final String                MSG_DATE_POLL_NOT_MOVED              =
                                                                          "Event with id %s is a date poll, which can't be moved here: its proposed dates are changed in the agenda. Nothing was changed, and no vote is lost";
 
@@ -448,24 +454,53 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     }
   }
 
-  // Cancel an event. Without occurrence_id, the whole event is declined for the current user.
-  // With occurrence_id, ONLY that single occurrence of a recurring series is removed (occurrences before AND after are
-  // kept), using the canonical eXo pattern: materialize the occurrence as an exceptional occurrence, then mark it
-  // CANCELLED so the series expansion skips exactly that one date.
+  /**
+   * Cancels one date of a series for everybody, and nothing else: the dates
+   * before and after it are kept. Without a date it changes nothing. It once
+   * declined the event for the user, and an approval given to it then, stored
+   * by the tool's name alone, must never cancel the event for the others: that
+   * is what {@link #deleteAgendaEvent(Long)} is approved for (EXO-98666).
+   *
+   * @param eventId the series
+   * @param occurrenceId the date to cancel
+   * @throws IllegalArgumentException when no date is given, or when the series
+   *           has no such date
+   * @throws IllegalAccessException when the user can't edit the event
+   * @throws ObjectNotFoundException when the event doesn't exist
+   * @throws AgendaException when the date can't be saved
+   */
   public void cancelAgendaEvent(Long eventId, String occurrenceId) throws IllegalAccessException,
                                                                    ObjectNotFoundException,
                                                                    AgendaException {
     if (eventId == null || eventId == 0) {
       throw new IllegalArgumentException(MSG_PARAMETER_EVENT_ID_MANDATORY);
     }
+    boolean canEdit = userAcl.hasEditPermission(AgendaEventAclPlugin.OBJECT_TYPE,
+                                                String.valueOf(eventId),
+                                                getCurrentUserAclIdentity());
     if (StringUtils.isBlank(occurrenceId)) {
-      declineAgendaEventInvitation(eventId, null);
-      return;
-    }
-    if (!userAcl.hasEditPermission(AgendaEventAclPlugin.OBJECT_TYPE, String.valueOf(eventId), getCurrentUserAclIdentity())) {
+      checkCancellation(canEdit, false);
+    } else if (!canEdit) {
       throw new IllegalAccessException(MSG_USER_NOT_ALLOWED_TO_UPDATE.formatted(eventId));
+    } else {
+      cancelSingleOccurrence(eventId, toZonedDateTime(occurrenceId), getCurrentUserIdentityId());
     }
-    cancelSingleOccurrence(eventId, toZonedDateTime(occurrenceId), getCurrentUserIdentityId());
+  }
+
+  /**
+   * Refuses what a user can't cancel, in words the user can read as they are.
+   *
+   * @param canEdit whether the user may edit the event
+   * @param complete whether the call says what to cancel: a date, or a deletion
+   * @throws IllegalArgumentException when they may not, or when no date is
+   *           given
+   */
+  static void checkCancellation(boolean canEdit, boolean complete) {
+    if (!canEdit) {
+      throw new IllegalArgumentException(MSG_NOT_ALLOWED_TO_CANCEL);
+    } else if (!complete) {
+      throw new IllegalArgumentException(MSG_NO_DATE_TO_CANCEL);
+    }
   }
 
   /**
@@ -495,7 +530,21 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     if (date == null || !Utils.isSameSeriesDate(series, date.getOccurrence().getId(), occurrenceId)) {
       throw new IllegalArgumentException(MSG_NO_SUCH_DATE.formatted(eventId, occurrenceId));
     }
-    Event exceptionalOccurrence = agendaEventService.saveEventExceptionalOccurrence(eventId, date.getOccurrence().getId());
+    cancelStoredDate(agendaEventService.saveEventExceptionalOccurrence(eventId, date.getOccurrence().getId()), userIdentityId);
+  }
+
+  /**
+   * Cancels a date of a series that has a row of its own. The row stays, marked
+   * as cancelled: without it the series would show its normal date again. The
+   * other people invited to it are told, unless it is already cancelled or over.
+   *
+   * @param exceptionalOccurrence the date's row, its dates in UTC
+   * @param userIdentityId identity of the user who cancels it
+   * @throws IllegalAccessException when the user can't change the event
+   * @throws ObjectNotFoundException when the event doesn't exist
+   */
+  private void cancelStoredDate(Event exceptionalOccurrence, long userIdentityId) throws IllegalAccessException,
+                                                                                  ObjectNotFoundException {
     List<EventAttendee> attendees = getExistingEventAttendees(exceptionalOccurrence.getId());
     boolean tellInvited = ChangeNotice.isCancellationTold(exceptionalOccurrence, attendees, userIdentityId);
     agendaEventService.updateEventFields(exceptionalOccurrence.getId(),
@@ -899,6 +948,16 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     return model;
   }
 
+  /**
+   * Cancels an event for everybody, and tells the people invited: a meeting or
+   * a whole series is deleted, as on the page. One date of a series that has a
+   * row of its own is cancelled instead, so that it doesn't come back as the
+   * series' normal date (EXO-98666).
+   *
+   * @param eventId the event
+   * @throws IllegalAccessException when the user can't delete the event
+   * @throws ObjectNotFoundException when the event doesn't exist
+   */
   public void deleteAgendaEvent(Long eventId) throws IllegalAccessException, ObjectNotFoundException {
     if (eventId == null || eventId == 0) {
       throw new IllegalArgumentException(MSG_PARAMETER_EVENT_ID_MANDATORY);
@@ -907,7 +966,13 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                             getCurrentUserAclIdentity())) {
       throw new IllegalAccessException("User isn't allowed to delete the event with id %s".formatted(eventId));
     }
-    agendaEventService.deleteEventById(eventId, getCurrentUserIdentityId());
+    long userIdentityId = getCurrentUserIdentityId();
+    Event event = agendaEventService.getEventById(eventId, TIMEZONE, userIdentityId);
+    if (event != null && event.getParentId() > 0 && event.getOccurrence() != null) {
+      cancelStoredDate(event, userIdentityId);
+    } else {
+      agendaEventService.deleteEventById(eventId, userIdentityId);
+    }
   }
 
   // ==========================================================================

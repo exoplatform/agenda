@@ -252,8 +252,8 @@
     },
     {
       "name": "delete_agenda_event",
-      "title": "Delete an agenda event",
-      "description": "Delete an agenda event by its id.",
+      "title": "Cancel an event for everybody",
+      "description": "Cancel an event for everybody, when the user may edit it: use it when the user asks to cancel or to delete a whole meeting or a whole recurring series. It leaves everybody's agenda and the invited people are told that it is cancelled. With the event_id of one date of a series that has its own, only that date is cancelled. For any other single date of a series, use cancel_agenda_event. A user who may not edit the event can only decline it for themselves.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -306,7 +306,7 @@
     {
       "name": "decline_agenda_event_invitation",
       "title": "Decline an agenda event invitation",
-      "description": "Decline an agenda event invitation by the current user. With occurrence_id this is a 'this-and-following' decline (that occurrence AND all subsequent occurrences). To cancel only ONE date of a series, use cancel_agenda_event with occurrence_id instead.",
+      "description": "Decline an event for the current user only: it stays for the others, so never say that it is cancelled. With occurrence_id it declines that occurrence AND every later one: when the user asked for one date only, tell them so and wait for their answer before calling. A date of a series that has its own event_id is declined alone with that id. To cancel an event for everybody, use delete_agenda_event, or cancel_agenda_event for one date of a series.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -333,8 +333,8 @@
     },
     {
       "name": "cancel_agenda_event",
-      "title": "Cancel an agenda event",
-      "description": "Cancel an agenda event. Without occurrence_id the whole event is declined for the current user. With occurrence_id, ONLY that single occurrence of a recurring series is removed; occurrences before AND after that date are kept, and the other invited people are told that this date is cancelled, unless it is already over.",
+      "title": "Cancel one date of a recurring event",
+      "description": "Cancel ONE date of a recurring event for everybody, when the user may edit it: the dates before AND after it are kept, and the other invited people are told that this date is cancelled, unless it is already over. Without occurrence_id nothing is cancelled nor declined. To cancel a whole event or a whole series, use delete_agenda_event. A user who may not edit the event can only decline it for themselves.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -344,7 +344,7 @@
           },
           "occurrence_id": {
             "type": "string",
-            "description": "Optional occurrence date of a recurring event, copied as a tool returned it, offset included; when set, cancels ONLY that single occurrence (the rest of the series, before and after, is preserved)."
+            "description": "Mandatory: the date to cancel, copied as a tool returned it, offset included. Only that date is cancelled."
           }
         },
         "required": [
