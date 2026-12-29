@@ -284,6 +284,16 @@ public class EntityMapper {
   }
 
   public static EventEntity toEntity(Event event) {
+    return toEntity(event, false);
+  }
+
+  /**
+   * @param event the event to store
+   * @param keepsStoredDates true when the save moves no date of a series: its
+   *          stored start and end are kept and none of its dates is computed
+   * @return the entity to store
+   */
+  public static EventEntity toEntity(Event event, boolean keepsStoredDates) {
     ZoneId eventZoneId = event.getTimeZoneId() == null ? ZoneOffset.UTC : event.getTimeZoneId();
     // iCal4j doesn't recognize ZoneOffset.UTC, thus we use here
     // ZoneId.of("UTC")
@@ -358,13 +368,13 @@ public class EntityMapper {
       eventEntity.setStartDate(AgendaDateUtils.toDate(startUTC));
       eventEntity.setEndDate(AgendaDateUtils.toDate(endUTC));
     } else if (event.getStatus() != EventStatus.CANCELLED) {
-      // A COUNT above the limit whose dates don't change: the series keeps its
-      // stored start and end, and no date is computed
-      boolean aboveTheLimit = recurrence.getCount() > RecurrenceRules.MAX_DATES;
-      if (aboveTheLimit && recurrence.getOverallStart() != null) {
+      // A save that moves no date of the series: it keeps its stored start and
+      // end, and no date is computed
+      if (keepsStoredDates && recurrence.getOverallStart() != null) {
         keepOverallDates(eventEntity, event.isAllDay(), recurrence);
         return eventEntity;
       }
+      boolean aboveTheLimit = recurrence.getCount() > RecurrenceRules.MAX_DATES;
       DateTime startDateTime = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
       Recur recur = Utils.getICalendarRecur(recurrence, eventZoneId);
       boolean neverEnds = recurrence.getUntil() == null && recurrence.getCount() <= 0;

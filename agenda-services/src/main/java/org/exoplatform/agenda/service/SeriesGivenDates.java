@@ -35,7 +35,8 @@ import org.exoplatform.agenda.util.Utils;
 /**
  * The dates a series gives around its stored dates, for the save of the series:
  * each day is computed once, however many stored dates it holds, neighbouring
- * days together.
+ * days together. A counted series is walked from its first date, so it is
+ * computed in one walk over the span of its stored dates.
  */
 class SeriesGivenDates {
 
@@ -52,6 +53,12 @@ class SeriesGivenDates {
   private final NavigableMap<Long, ZonedDateTime>         dates             = new TreeMap<>();
 
   private final Set<LocalDate>                            computedDays      = new HashSet<>();
+
+  /** The first day of the span computed for a counted series, null before */
+  private LocalDate                                       spanStart;
+
+  /** The last day of that span */
+  private LocalDate                                       spanEnd;
 
   /** The rule, start and time zone the dates were computed for */
   private String                                          computedFor;
@@ -79,6 +86,8 @@ class SeriesGivenDates {
       computedFor = rule;
       computedDays.clear();
       dates.clear();
+      spanStart = null;
+      spanEnd = null;
       keepsEveryDate = recurrence != null && walkMayStopBeforeADate(recurrence);
     }
     if (recurrence == null || keepsEveryDate) {
@@ -93,6 +102,10 @@ class SeriesGivenDates {
                                       .distinct()
                                       .sorted()
                                       .toList();
+    if (recurrence.getCount() > 0) {
+      coverSpan(series, days);
+      return;
+    }
     int maxDays = maxDays(recurrence);
     LocalDate first = null;
     LocalDate last = null;
@@ -136,16 +149,32 @@ class SeriesGivenDates {
                 .anyMatch(date -> sameDate.test(date, occurrenceId));
   }
 
+  /**
+   * Computes, in one walk, the span of the days asked and of those computed
+   * already, when these don't hold them.
+   */
+  private void coverSpan(Event series, List<LocalDate> days) {
+    if (days.isEmpty()
+        || spanStart != null && !days.getFirst().isBefore(spanStart) && !days.getLast().isAfter(spanEnd)) {
+      return;
+    }
+    spanStart = spanStart == null || days.getFirst().isBefore(spanStart) ? days.getFirst() : spanStart;
+    spanEnd = spanEnd == null || days.getLast().isAfter(spanEnd) ? days.getLast() : spanEnd;
+    add(series, spanStart, spanEnd);
+  }
+
   private void compute(Event series, LocalDate first, LocalDate last) {
-    Utils.getOccurrenceIds(series, first, last).forEach(date -> dates.put(date.toEpochSecond(), date));
+    add(series, first, last);
     first.datesUntil(last.plusDays(1)).forEach(computedDays::add);
   }
 
+  private void add(Event series, LocalDate first, LocalDate last) {
+    Utils.getOccurrenceIds(series, first, last).forEach(date -> dates.put(date.toEpochSecond(), date));
+  }
+
   /**
-   * The most days computed together: fewer periods than those the library gives
-   * up after. For a rule with an end date the walk starts at these days; with a
-   * count or without an end it starts at the first date of the series, and a
-   * longer gap before them stops it.
+   * The most days computed together, for a series without a count: fewer periods
+   * than those the library gives up after, since its walk starts at these days.
    */
   private static int maxDays(EventRecurrence recurrence) {
     long periodSeconds = switch (recurrence.getFrequency()) {

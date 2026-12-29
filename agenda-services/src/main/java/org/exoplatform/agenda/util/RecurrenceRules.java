@@ -18,9 +18,9 @@ package org.exoplatform.agenda.util;
 
 import java.text.ParseException;
 import java.time.DateTimeException;
-import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,6 +44,15 @@ public final class RecurrenceRules {
 
   /** The most dates the save of a recurrence computes: up to its end, or over two months when it has none */
   public static final int        MAX_DATES       = 5000;
+
+  /** The most periods of a rule walked to compute those dates */
+  private static final long      MAX_PERIODS     = 20_000;
+
+  /**
+   * The most candidates built over those periods by a rule by the day or coarser
+   * that drops some of them
+   */
+  private static final long      MAX_DROPPED     = 100_000;
 
   private static final Log       LOG             = ExoLogger.getLogger(RecurrenceRules.class);
 
@@ -92,9 +101,11 @@ public final class RecurrenceRules {
    * computes them, up to the end of the series or over two months when it has
    * none, and no further than one past that maximum. The candidates one period
    * builds are bounded as for a subscribed calendar, more tightly by the day or
-   * the week with positions, which keep a few of them. By the hour, the minute
-   * or the second, the number of periods times the dates each one builds is
-   * bounded too.
+   * the week with positions, which keep a few of them. Before anything is
+   * computed, the periods from the start to the end of what is computed are
+   * bounded. So is their number times what each one builds, by the hour, the
+   * minute or the second, and by the day or coarser when the rule drops some of
+   * the candidates it builds: the count of dates doesn't bound those.
    *
    * @param event the series, with its new dates
    * @throws AgendaException when its dates can't be computed, or are too many
@@ -132,19 +143,16 @@ public final class RecurrenceRules {
         start = start.withZoneSameInstant(zoneId);
         end = end.withZoneSameInstant(zoneId);
       }
-      Duration unit = unitFinerThanADay(parsed.getFrequency());
-      if (unit != null) {
-        Period window = EntityMapper.writtenWindow(recurrence,
-                                                   event.isAllDay(),
-                                                   start,
-                                                   end,
-                                                   zoneId,
-                                                   Utils.getICalTimeZone(zoneId));
-        long periods = Duration.between(start.toInstant(), window.getEnd().toInstant())
-                               .dividedBy(unit.multipliedBy(Math.max(recurrence.getInterval(), 1)));
-        if (periods * datesPerPeriod(parsed) > CalendarFeedParser.MAX_RULE_WORK) {
-          throw tooManyDates();
-        }
+      Period window = EntityMapper.writtenWindow(recurrence,
+                                                 event.isAllDay(),
+                                                 start,
+                                                 end,
+                                                 zoneId,
+                                                 Utils.getICalTimeZone(zoneId));
+      long periods = periodUnit(parsed.getFrequency()).between(start, window.getEnd().toInstant().atZone(zoneId))
+          / Math.max(recurrence.getInterval(), 1);
+      if (periods > MAX_PERIODS || exceedsBuilt(parsed, candidates, periods)) {
+        throw tooManyDates();
       }
       int dates = EntityMapper.countWrittenDates(recurrence,
                                                  recur,
@@ -173,13 +181,35 @@ public final class RecurrenceRules {
                                                         : CalendarFeedParser.MAX_CANDIDATES_PER_STEP;
   }
 
-  private static Duration unitFinerThanADay(Recur.Frequency frequency) {
+  private static ChronoUnit periodUnit(Recur.Frequency frequency) {
     return switch (frequency) {
-    case SECONDLY -> Duration.ofSeconds(1);
-    case MINUTELY -> Duration.ofMinutes(1);
-    case HOURLY -> Duration.ofHours(1);
-    default -> null;
+    case SECONDLY -> ChronoUnit.SECONDS;
+    case MINUTELY -> ChronoUnit.MINUTES;
+    case HOURLY -> ChronoUnit.HOURS;
+    case DAILY -> ChronoUnit.DAYS;
+    case WEEKLY -> ChronoUnit.WEEKS;
+    case MONTHLY -> ChronoUnit.MONTHS;
+    case YEARLY -> ChronoUnit.YEARS;
     };
+  }
+
+  /**
+   * Whether the periods of a rule build too much: by the hour or finer, more
+   * than 500,000 dates; by the day or coarser, more than 100,000 candidates
+   * when it drops some of them, with positions, or with week days next to month
+   * or year days.
+   */
+  private static boolean exceedsBuilt(Recur rule, double candidates, long periods) {
+    return switch (rule.getFrequency()) {
+    case SECONDLY, MINUTELY, HOURLY -> periods * datesPerPeriod(rule) > CalendarFeedParser.MAX_RULE_WORK;
+    default -> dropsCandidates(rule) && periods * candidates > MAX_DROPPED;
+    };
+  }
+
+  private static boolean dropsCandidates(Recur rule) {
+    boolean weekDaysFilter = !rule.getDayList().isEmpty()
+        && (!rule.getMonthDayList().isEmpty() || !rule.getYearDayList().isEmpty());
+    return weekDaysFilter || !rule.getSetPosList().isEmpty();
   }
 
   /**

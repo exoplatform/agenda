@@ -2636,13 +2636,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     }
 
     adjustEventDatesForWrite(event);
-    if (keepsTheStoredDates(storedEvent, event)) {
-      // A save that rewrites neither the rule nor its dates is not checked, as a
-      // patch that moves no date; the series keeps its stored start and end when
-      // its rule can't be computed
-      event.getRecurrence().setOverallStart(storedEvent.getRecurrence().getOverallStart());
-      event.getRecurrence().setOverallEnd(storedEvent.getRecurrence().getOverallEnd());
-    } else {
+    // A save that rewrites neither the rule nor its dates is not checked, as a
+    // patch that moves no date
+    if (!keepsTheStoredDates(storedEvent, event)) {
       RecurrenceRules.check(event);
     }
 
@@ -2791,7 +2787,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (eventToUpdate.getOccurrence() != null && eventModifications.hasModifiedDate()) {
       eventToUpdate.getOccurrence().setDatesModified(true);
     }
-    Event updatedEvent = agendaEventStorage.updateEvent(eventToUpdate);
+    boolean keepsStoredDates = keepsTheStoredDates(storedEvent, eventToUpdate);
+    if (keepsStoredDates) {
+      eventToUpdate.getRecurrence().setOverallStart(storedEvent.getRecurrence().getOverallStart());
+      eventToUpdate.getRecurrence().setOverallEnd(storedEvent.getRecurrence().getOverallEnd());
+    }
+    Event updatedEvent = agendaEventStorage.updateEvent(eventToUpdate, keepsStoredDates);
     // A limit written clears the mark first, so that an answer this save
     // stores can report the new limit it fills (D7); the mark is written
     // again from the answers once the attendees are saved below
@@ -3048,7 +3049,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (event.getOccurrence() != null && eventModifications.hasModifiedDate()) {
       event.getOccurrence().setDatesModified(true);
     }
-    event = agendaEventStorage.updateEvent(event);
+    event = agendaEventStorage.updateEvent(event, !movesTheDates(fields.keySet()));
     boolean reachesTheStoredDates = updateAllOccurrences && event.getParentId() <= 0 && event.getRecurrence() != null;
     if (reachesTheStoredDates) {
       // The series' reached mark is written below, once the dates it stores

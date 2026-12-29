@@ -384,12 +384,7 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
     storeRule(series.getId(), "FREQ=HOURLY;INTERVAL=1;COUNT=200000");
     ZonedDateTime overallEnd = agendaEventStorage.getEventById(series.getId()).getRecurrence().getOverallEnd();
 
-    try (MockedStatic<EntityMapper> mapper = mockStatic(EntityMapper.class, invocation -> {
-      if ("writtenDates".equals(invocation.getMethod().getName())) {
-        throw new AssertionError("The dates of the series are computed");
-      }
-      return invocation.callRealMethod();
-    })) {
+    try (MockedStatic<EntityMapper> mapper = noDateComputed()) {
       agendaEventService.updateEventFields(series.getId(), getFields("summary", "renamed"), false, false, userId());
     }
     restartTransaction();
@@ -400,8 +395,49 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
   }
 
   @Test
+  public void testATitleChangeOfASeriesAboveTheLimitByItsEndDateComputesNoDate() throws Exception {
+    Event series = createSeries(recurrence -> {
+    });
+    storeRule(series.getId(), "FREQ=HOURLY;INTERVAL=1;UNTIL=20400101T000000Z");
+    ZonedDateTime overallEnd = agendaEventStorage.getEventById(series.getId()).getRecurrence().getOverallEnd();
+
+    try (MockedStatic<EntityMapper> mapper = noDateComputed()) {
+      agendaEventService.updateEventFields(series.getId(), getFields("summary", "patched"), false, false, userId());
+      restartTransaction();
+      Event update = agendaEventService.getEventById(series.getId()).clone();
+      update.setSummary("saved");
+      update(update);
+    }
+    restartTransaction();
+
+    Event stored = agendaEventStorage.getEventById(series.getId());
+    assertEquals("saved", stored.getSummary());
+    assertEquals(overallEnd, stored.getRecurrence().getOverallEnd());
+  }
+
+  @Test
+  public void testASeriesByTheMinuteThatFiltersItsMinutesKeepsItsStoredDates() throws Exception {
+    Event series = createSeries(recurrence -> {
+    });
+    Event stored = agendaEventService.getEventById(series.getId());
+    storeDate(stored, stored.getStart().plusDays(4));
+    restartTransaction();
+
+    Event update = agendaEventService.getEventById(series.getId()).clone();
+    ZonedDateTime start = update.getStart().withZoneSameInstant(update.getTimeZoneId());
+    // Two days of one hour: none of its dates is near the stored one
+    update.getRecurrence().setFrequency(EventRecurrenceFrequency.MINUTELY);
+    update.getRecurrence().setByHour(List.of(String.valueOf(start.plusHours(3).getHour())));
+    update.getRecurrence().setUntil(start.toLocalDate().plusDays(1));
+    update(update);
+    restartTransaction();
+
+    assertEquals(1, agendaEventStorage.getExceptionalOccurenceIds(series.getId()).size());
+  }
+
+  @Test
   public void testTheStoredDatesOfASeriesAreCheckedByGroupsOfDays() throws Exception {
-    Event series = createSeries(recurrence -> countOf(recurrence, 1100));
+    Event series = createSeries(recurrence -> recurrence.setUntil(getDate().toLocalDate().plusDays(1100)));
     Event stored = agendaEventService.getEventById(series.getId());
     List<ZonedDateTime> ids = agendaEventService.getEventOccurrencesInPeriod(stored,
                                                                              getDate(),
@@ -428,6 +464,29 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
     }
     restartTransaction();
     assertEquals(1000, agendaEventStorage.getExceptionalOccurenceIds(series.getId()).size());
+  }
+
+  @Test
+  public void testTheStoredDatesOfACountedSeriesAreComputedInOneWalk() throws Exception {
+    Event series = createSeries(recurrence -> {
+      recurrence.setFrequency(EventRecurrenceFrequency.WEEKLY);
+      countOf(recurrence, 30);
+    });
+    Event stored = agendaEventService.getEventById(series.getId());
+    for (int week = 0; week < 30; week += 3) {
+      storeDate(stored, stored.getStart().plusWeeks(week));
+    }
+    restartTransaction();
+
+    Event update = agendaEventService.getEventById(series.getId()).clone();
+    update.setStart(update.getStart().plusHours(1));
+    update.setEnd(update.getEnd().plusHours(1));
+    try (MockedStatic<Utils> utils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+      update(update);
+      utils.verify(() -> Utils.getOccurrenceIds(any(), any(), any()), times(1));
+    }
+    restartTransaction();
+    assertEquals(10, agendaEventStorage.getExceptionalOccurenceIds(series.getId()).size());
   }
 
   @Test
@@ -515,6 +574,16 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
                  ((AgendaException) refusal.getCause()).getAgendaExceptionType());
     restartTransaction();
     assertEquals(EventStatus.TENTATIVE, agendaEventService.getEventById(created.getId()).getStatus());
+  }
+
+  /** Fails the test when a save computes the dates of a series */
+  private static MockedStatic<EntityMapper> noDateComputed() {
+    return mockStatic(EntityMapper.class, invocation -> {
+      if ("writtenDates".equals(invocation.getMethod().getName())) {
+        throw new AssertionError("The dates of the series are computed");
+      }
+      return invocation.callRealMethod();
+    });
   }
 
   private void storeDate(Event series, ZonedDateTime id) {

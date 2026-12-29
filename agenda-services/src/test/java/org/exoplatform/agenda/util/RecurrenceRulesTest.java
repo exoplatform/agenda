@@ -97,11 +97,42 @@ class RecurrenceRulesTest {
 
   @Test
   void testASeriesByTheSecondWithTooManyPeriodsIsRefused() {
-    // Four dates an hour: 5,856 in two months
+    // One date an hour, under 5,000 dates over more than a day of seconds
     assertTooMany(series(EventRecurrenceFrequency.SECONDLY, recurrence -> {
+      recurrence.setByMinute(List.of("0"));
       recurrence.setBySecond(List.of("0"));
-      recurrence.setByMinute(List.of("0", "15", "30", "45"));
+      recurrence.setUntil(START.toLocalDate().plusDays(1));
     }));
+  }
+
+  @Test
+  void testASeriesByTheMinuteWithTooManyPeriodsIsRefused() throws AgendaException {
+    // Sixty dates a day, under 5,000 of them over two weeks
+    RecurrenceRules.check(everyMinuteOfOneHour(13));
+    assertTooMany(everyMinuteOfOneHour(14));
+  }
+
+  @Test
+  void testASeriesByTheDayWalksTwentyThousandPeriodsAtMost() throws AgendaException {
+    // The Mondays of some 55 years: under 3,000 dates
+    RecurrenceRules.check(everyMonday(20_000));
+    assertTooMany(everyMonday(20_001));
+  }
+
+  @Test
+  void testPositionsBoundThePeriodsTimesTheCandidatesTheyChooseFrom() throws AgendaException {
+    // 7 week days x 5 weeks x 24 hours are 840 candidates a month, one kept
+    RecurrenceRules.check(firstHourOfTheMonth(119));
+    assertTooMany(firstHourOfTheMonth(120));
+  }
+
+  @Test
+  void testWeekDaysNextToMonthOrYearDaysBoundThePeriodsTimesTheCandidatesTheyFilter() throws AgendaException {
+    // 372 month days or 366 year days a year, of which the 53rd Monday keeps one at most
+    RecurrenceRules.check(monthDaysOnA53rdMonday(268));
+    assertTooMany(monthDaysOnA53rdMonday(269));
+    RecurrenceRules.check(yearDaysOnA53rdMonday(273));
+    assertTooMany(yearDaysOnA53rdMonday(274));
   }
 
   @Test
@@ -220,6 +251,46 @@ class RecurrenceRulesTest {
       recurrence.setByHour(List.of("9"));
       recurrence.setUntil(START.toLocalDate().plusYears(2));
     }));
+  }
+
+  private static Event everyMinuteOfOneHour(int days) {
+    return series(EventRecurrenceFrequency.MINUTELY, recurrence -> {
+      recurrence.setByHour(List.of("9"));
+      recurrence.setUntil(START.toLocalDate().plusDays(days));
+    });
+  }
+
+  private static Event everyMonday(int days) {
+    return series(EventRecurrenceFrequency.DAILY, recurrence -> {
+      recurrence.setByDay(List.of("MO"));
+      recurrence.setUntil(START.toLocalDate().plusDays(days));
+    });
+  }
+
+  private static Event firstHourOfTheMonth(int months) {
+    return series(EventRecurrenceFrequency.MONTHLY, recurrence -> {
+      recurrence.setByDay(List.of("MO", "TU", "WE", "TH", "FR", "SA", "SU"));
+      recurrence.setByHour(values(24));
+      recurrence.setBySetPos(List.of("1"));
+      recurrence.setUntil(START.toLocalDate().plusMonths(months));
+    });
+  }
+
+  private static Event monthDaysOnA53rdMonday(int years) {
+    return series(EventRecurrenceFrequency.YEARLY, recurrence -> {
+      recurrence.setByMonth(IntStream.rangeClosed(1, 12).mapToObj(String::valueOf).toList());
+      recurrence.setByMonthDay(IntStream.rangeClosed(1, 31).mapToObj(String::valueOf).toList());
+      recurrence.setByDay(List.of("53MO"));
+      recurrence.setUntil(START.toLocalDate().plusYears(years));
+    });
+  }
+
+  private static Event yearDaysOnA53rdMonday(int years) {
+    return series(EventRecurrenceFrequency.YEARLY, recurrence -> {
+      recurrence.setByYearDay(IntStream.rangeClosed(1, 366).mapToObj(String::valueOf).toList());
+      recurrence.setByDay(List.of("53MO"));
+      recurrence.setUntil(START.toLocalDate().plusYears(years));
+    });
   }
 
   private static Event everyMonthDayWithMondayListed(int times) {

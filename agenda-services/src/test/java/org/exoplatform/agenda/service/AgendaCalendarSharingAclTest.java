@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -770,7 +771,7 @@ class AgendaCalendarSharingAclTest {
     assertThrows(IllegalAccessException.class,
                  () -> eventService.updateEventFields(EVENT, move, false, false, ALICE),
                  "the event stays in the calendar its owner shared");
-    org.mockito.Mockito.verify(eventStorage, org.mockito.Mockito.never()).updateEvent(any());
+    org.mockito.Mockito.verify(eventStorage, org.mockito.Mockito.never()).updateEvent(any(), anyBoolean());
 
     assertTrue(eventService.canCreateEvent(aliceCalendar(), ALICE), "though she may create in her own calendar");
     assertThrows(IllegalAccessException.class,
@@ -788,7 +789,7 @@ class AgendaCalendarSharingAclTest {
    */
   @Test
   void anEditorCannotPatchTheAttendeeFlagsOfTheOwnersEvent() throws Exception {
-    when(eventStorage.updateEvent(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(eventStorage.updateEvent(any(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(0));
     aliceLevel = CalendarShareLevel.EDIT;
 
     eventService.updateEventFields(EVENT,
@@ -798,7 +799,7 @@ class AgendaCalendarSharingAclTest {
                                    ALICE);
 
     ArgumentCaptor<Event> written = ArgumentCaptor.forClass(Event.class);
-    org.mockito.Mockito.verify(eventStorage).updateEvent(written.capture());
+    org.mockito.Mockito.verify(eventStorage).updateEvent(written.capture(), anyBoolean());
     assertFalse(written.getValue().isAllowAttendeeToUpdate(), "the creator's choice stands");
     assertFalse(written.getValue().isAllowAttendeeToInvite());
   }
@@ -821,7 +822,7 @@ class AgendaCalendarSharingAclTest {
     assertThrows(IllegalAccessException.class,
                  () -> eventService.updateEventFields(EVENT, move, false, false, ALICE),
                  "the event stays in the calendar its owner shared");
-    org.mockito.Mockito.verify(eventStorage, org.mockito.Mockito.never()).updateEvent(any());
+    org.mockito.Mockito.verify(eventStorage, org.mockito.Mockito.never()).updateEvent(any(), anyBoolean());
   }
 
   /**
@@ -836,7 +837,7 @@ class AgendaCalendarSharingAclTest {
 
     assertThrows(IllegalAccessException.class,
                  () -> eventService.updateEventFields(EVENT, Map.of("summary", List.of("still mine")), false, false, ALICE));
-    org.mockito.Mockito.verify(eventStorage, org.mockito.Mockito.never()).updateEvent(any());
+    org.mockito.Mockito.verify(eventStorage, org.mockito.Mockito.never()).updateEvent(any(), anyBoolean());
   }
 
   /**
@@ -848,7 +849,7 @@ class AgendaCalendarSharingAclTest {
    */
   @Test
   void anEditorPatchesTheOwnersEventInPlace() throws Exception {
-    when(eventStorage.updateEvent(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(eventStorage.updateEvent(any(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(0));
     aliceLevel = CalendarShareLevel.EDIT;
 
     eventService.updateEventFields(EVENT,
@@ -858,7 +859,7 @@ class AgendaCalendarSharingAclTest {
                                    ALICE);
 
     ArgumentCaptor<Event> written = ArgumentCaptor.forClass(Event.class);
-    org.mockito.Mockito.verify(eventStorage).updateEvent(written.capture());
+    org.mockito.Mockito.verify(eventStorage).updateEvent(written.capture(), anyBoolean());
     assertEquals("Moved by alice", written.getValue().getSummary());
     assertEquals(CALENDAR, written.getValue().getCalendarId(), "and it is still the owner's calendar");
     assertEquals(ALICE, written.getValue().getModifierId(), "the change is recorded as hers");
@@ -924,7 +925,7 @@ class AgendaCalendarSharingAclTest {
     // The date's row is first the series' copy at that date, which the save
     // then updates: the storage keeps what it is given, and the attendee
     // service lists rows as the storage does, never null
-    when(eventStorage.updateEvent(any())).thenAnswer(invocation -> {
+    when(eventStorage.updateEvent(any(), anyBoolean())).thenAnswer(invocation -> {
       Event updated = invocation.<Event> getArgument(0).clone();
       stored.set(updated);
       return updated;
@@ -1047,7 +1048,7 @@ class AgendaCalendarSharingAclTest {
    */
   @Test
   void theOwnerIsToldWhatAnEditorChangedAndNothingOfTheirOwnChanges() throws Exception {
-    when(eventStorage.updateEvent(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(eventStorage.updateEvent(any(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(0));
     aliceLevel = CalendarShareLevel.EDIT;
 
     eventService.updateEventFields(EVENT, Map.of("summary", List.of("Moved by alice")), false, false, ALICE);
@@ -1079,7 +1080,7 @@ class AgendaCalendarSharingAclTest {
    */
   @Test
   void aWriterHoldingAnOlderRightRaisesNoChangeNotification() throws Exception {
-    when(eventStorage.updateEvent(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    when(eventStorage.updateEvent(any(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(0));
     // Alice attends and the event lets its attendees update it: an older right
     // than the share, and the one writeRightOf answers before it
     attendeeMayUpdate = true;

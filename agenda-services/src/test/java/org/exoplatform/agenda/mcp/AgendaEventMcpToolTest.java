@@ -897,7 +897,7 @@ class AgendaEventMcpToolTest {
                                                                                  null,
                                                                                  null));
 
-    assertEquals("This recurrence gives too many dates. Reduce the number of occurrences or set an end date.", refusal.getMessage());
+    assertEquals("This recurrence gives too many dates. Reduce the number of occurrences or set an earlier end date.", refusal.getMessage());
   }
 
   @Test

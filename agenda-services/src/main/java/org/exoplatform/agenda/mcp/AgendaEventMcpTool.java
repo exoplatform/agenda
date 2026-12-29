@@ -171,7 +171,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private static final String                MSG_RECURRENCE_NOT_COMPUTABLE        = "This recurrence can't be computed.";
 
   private static final String                MSG_RECURRENCE_TOO_MANY_DATES        =
-                                                                           "This recurrence gives too many dates. Reduce the number of occurrences or set an end date.";
+                                                                           "This recurrence gives too many dates. Reduce the number of occurrences or set an earlier end date.";
 
   private static final ZoneOffset            TIMEZONE                             = ZoneOffset.UTC;
 
