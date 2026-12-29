@@ -51,14 +51,19 @@ import io.meeds.commons.utils.StringEncryptedConverter;
  * at each read.
  * <p>
  * A second run changes nothing that a first one wrote. A value that can't be
- * read is left as it is and counted in the log. A user's save between the read
- * and the write of their row is replaced.
+ * read is left as it is and counted in the log.
  */
 public class ConnectorSettingsUpgradePlugin extends UpgradeProductPlugin {
 
   private static final Log           LOG                  = ExoLogger.getExoLogger(ConnectorSettingsUpgradePlugin.class);
 
   private static final String        PROVIDERS            = "remoteProviders";
+
+  /**
+   * The writes of a user's settings tried, each over the value just read, before
+   * they are counted as not written.
+   */
+  private static final int           WRITE_ATTEMPTS       = 3;
 
   /**
    * Native: the entity would give the decoded value, and Hibernate would write
@@ -190,31 +195,33 @@ public class ConnectorSettingsUpgradePlugin extends UpgradeProductPlugin {
   }
 
   @ContainerTransactional
-  UserSettingsCleanupOutcome cleanUserSettings(String identityId) throws JsonException {
+  UserSettingsCleanupOutcome cleanUserSettings(String identityId) {
     try {
-      String stored = readUserSettings(identityId);
-      String cleaned;
-      try {
-        cleaned = withoutProviders(stored);
-      } catch (Exception e) {
-        LOG.warn("The agenda settings of the identity {} can't be read and are left as they are: {}",
-                 identityId,
-                 e.getClass().getName());
-        return UserSettingsCleanupOutcome.UNREADABLE;
+      for (int attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+        String stored = readUserSettings(identityId);
+        String cleaned;
+        try {
+          cleaned = withoutProviders(stored);
+        } catch (Exception e) {
+          LOG.warn("The agenda settings of the identity {} can't be read and are left as they are: {}",
+                   identityId,
+                   e.getClass().getName());
+          return UserSettingsCleanupOutcome.UNREADABLE;
+        }
+        if (cleaned == null) {
+          return UserSettingsCleanupOutcome.ALREADY_CLEAN;
+        }
+        // Writes over the value read only: after another save, read again
+        if (settingService.replace(Context.USER.id(identityId),
+                                   AgendaUserSettingsServiceImpl.AGENDA_USER_SETTING_SCOPE,
+                                   AgendaUserSettingsServiceImpl.AGENDA_USER_SETTING_KEY,
+                                   SettingValue.create(stored),
+                                   SettingValue.create(cleaned))) {
+          return UserSettingsCleanupOutcome.CLEANED;
+        }
       }
-      if (cleaned == null) {
-        return UserSettingsCleanupOutcome.ALREADY_CLEAN;
-      }
-      settingService.set(Context.USER.id(identityId),
-                         AgendaUserSettingsServiceImpl.AGENDA_USER_SETTING_SCOPE,
-                         AgendaUserSettingsServiceImpl.AGENDA_USER_SETTING_KEY,
-                         SettingValue.create(cleaned));
-      // The setting service logs and swallows a failed write: read the stored
-      // value back, not the one the entity manager holds
-      entityManagerService.getEntityManager().clear();
-      // Another save may have followed: only the list has to be gone
-      return withoutProviders(readUserSettings(identityId)) == null ? UserSettingsCleanupOutcome.CLEANED
-                                                                    : UserSettingsCleanupOutcome.NOT_WRITTEN;
+      LOG.warn("The agenda settings of the identity {} kept changing and weren't written", identityId);
+      return UserSettingsCleanupOutcome.NOT_WRITTEN;
     } finally {
       // The whole run shares one entity manager
       entityManagerService.getEntityManager().clear();

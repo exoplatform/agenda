@@ -207,7 +207,8 @@ export default {
      * Toggles the secret key edition: a first click makes the field
      * editable, a second one confirms it through the key's own save endpoint
      * and reflects the stored result on the table row. Confirming an empty field
-     * only leaves the edition: the stored secret stays.
+     * only leaves the edition: the stored secret stays. A failed save leaves the
+     * field in edition, with the typed value.
      *
      * @returns {void}
      */
@@ -222,10 +223,10 @@ export default {
           .then(result => {
             Object.assign(this.connector, result);
             this.secretKey = '';
+            this.secretEditing = false;
             this.$root.$emit('alert-message', this.$t('agenda.connectors.drawer.save.success'), 'success');
           })
-          .catch(() => this.$root.$emit('alert-message', this.$t('agenda.connectors.drawer.save.error'), 'error'))
-          .finally(() => this.secretEditing = false);
+          .catch(() => this.$root.$emit('alert-message', this.$t('agenda.connectors.drawer.save.error'), 'error'));
       } else {
         this.secretEditing = true;
         this.$nextTick(() => this.$refs.secretKeyInput && this.$refs.secretKeyInput.focus());

@@ -30,13 +30,16 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.After;
 import org.junit.Test;
@@ -156,15 +159,17 @@ public class ConnectorSettingsUpgradePluginTest extends BaseAgendaEventTest {
   }
 
   @Test
-  public void testAWriteThatIsSwallowedLeavesTheStepToRunAgain() {
+  public void testAWriteRefusedAtEachAttemptLeavesTheStepToRunAgain() {
     for (String user : USERS) {
       store(user, settingsWithProviders());
     }
     SettingService failing = mock(SettingService.class, delegatesTo(settingService()));
-    // The setting service logs and swallows a failed write
-    doNothing().when(failing).set(argThat(context -> isOf(context, USERS[1])), any(), any(), any());
+    doReturn(false).when(failing).replace(argThat(context -> isOf(context, USERS[1])), any(), any(), any(), any());
 
     assertLeftToRunAgain(failing);
+
+    // Three attempts in each of the two runs
+    verify(failing, times(6)).replace(argThat(context -> isOf(context, USERS[1])), any(), any(), any(), any());
   }
 
   @Test
@@ -174,7 +179,11 @@ public class ConnectorSettingsUpgradePluginTest extends BaseAgendaEventTest {
     }
     SettingService failing = mock(SettingService.class, delegatesTo(settingService()));
     doThrow(new IllegalStateException("write")).when(failing)
-                                               .set(argThat(context -> isOf(context, USERS[1])), any(), any(), any());
+                                               .replace(argThat(context -> isOf(context, USERS[1])),
+                                                        any(),
+                                                        any(),
+                                                        any(),
+                                                        any());
 
     assertLeftToRunAgain(failing);
   }
@@ -208,26 +217,29 @@ public class ConnectorSettingsUpgradePluginTest extends BaseAgendaEventTest {
   }
 
   @Test
-  public void testAnotherSaveAfterTheStepsWriteIsNotAFailure() {
+  public void testASaveBetweenTheReadAndTheWriteIsKept() {
     for (String user : USERS) {
       store(user, settingsWithProviders());
     }
+    AgendaUserSettings other = AgendaUserSettings.fromString(settingsWithProviders());
+    other.setTimeZoneId("Europe/London");
+    AtomicBoolean saved = new AtomicBoolean();
     SettingService concurrent = mock(SettingService.class, delegatesTo(settingService()));
     doAnswer(invocation -> {
       Context context = invocation.getArgument(0);
-      SettingValue<?> written = invocation.getArgument(3);
-      settingService().set(context, SCOPE, KEY, written);
-      AgendaUserSettings settings = AgendaUserSettings.fromString(written.getValue().toString());
-      settings.setTimeZoneId("Europe/London");
-      settingService().set(context, SCOPE, KEY, SettingValue.create(settings.toString()));
-      return null;
-    }).when(concurrent).set(argThat(context -> isOf(context, USERS[1])), any(), any(), any());
+      if (saved.compareAndSet(false, true)) {
+        settingService().set(context, SCOPE, KEY, SettingValue.create(other.toString()));
+      }
+      return settingService().replace(context, SCOPE, KEY, invocation.getArgument(3), invocation.getArgument(4));
+    }).when(concurrent).replace(argThat(context -> isOf(context, USERS[1])), any(), any(), any(), any());
 
     Map<UserSettingsCleanupOutcome, Integer> outcomes = plugin(concurrent).cleanUsersSettings();
 
     assertEquals(Integer.valueOf(USERS.length), outcomes.get(CLEANED));
     assertEquals(Integer.valueOf(0), outcomes.get(NOT_WRITTEN));
-    assertEquals("Europe/London", AgendaUserSettings.fromString(stored(USERS[1])).getTimeZoneId());
+    AgendaUserSettings settings = AgendaUserSettings.fromString(stored(USERS[1]));
+    assertEquals("Europe/London", settings.getTimeZoneId());
+    assertNull(settings.getRemoteProviders());
   }
 
   @Test
@@ -236,7 +248,8 @@ public class ConnectorSettingsUpgradePluginTest extends BaseAgendaEventTest {
       store(user, settingsWithProviders());
     }
     SettingService cut = mock(SettingService.class, delegatesTo(settingService()));
-    doThrow(new AssertionError("cut")).when(cut).set(argThat(context -> isOf(context, USERS[2])), any(), any(), any());
+    doThrow(new AssertionError("cut")).when(cut)
+                                      .replace(argThat(context -> isOf(context, USERS[2])), any(), any(), any(), any());
 
     ConnectorSettingsUpgradePlugin plugin = plugin(cut);
     plugin.setPageSize(2);
