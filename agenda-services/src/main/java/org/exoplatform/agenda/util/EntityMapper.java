@@ -291,6 +291,15 @@ public class EntityMapper {
           case DAILY:
             untilDateTime = untilDateTime.plusDays(countIntervals);
             break;
+          case HOURLY:
+            untilDateTime = untilDateTime.plusHours(countIntervals);
+            break;
+          case MINUTELY:
+            untilDateTime = untilDateTime.plusMinutes(countIntervals);
+            break;
+          case SECONDLY:
+            untilDateTime = untilDateTime.plusSeconds(countIntervals);
+            break;
           default:
             break;
         }
