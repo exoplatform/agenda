@@ -42,6 +42,7 @@ import java.util.function.Consumer;
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.constant.EventStatus;
@@ -247,6 +248,46 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
       assertTrue("the next date is not named: " + candidates,
                  candidates.stream().noneMatch(candidate -> candidate.values().stream().anyMatch(value -> value.contains(nextDateKey))));
     }
+  }
+
+  /**
+   * One date of a series that clashes, cancelled as the calendar's page does
+   * it, its attendees notified: the change is told as deleted alone, and the
+   * listener still has the clash retired, once, with no new clash.
+   * <p>
+   * Mutant: DELETED ignored by the listener on an update.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testDateCancelledWithItsAttendeesNotifiedRetiresTheClash() throws Exception { // NOSONAR
+    long organizerId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = tenOClock();
+    Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), organizerId, attendeeId);
+    Event series = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), organizerId, attendeeId);
+    Event date = computedDates(series, day, day).get(0);
+    String dateKey = AgendaEventClashAlertService.eventKey(date);
+    String item = itemOf(meeting, date);
+    assertEquals("the two meetings clash",
+                 item,
+                 answered(service -> service.seriesChanged(series.getId(), 0, true), item).get(0).get("refresh"));
+
+    date.setStatus(EventStatus.CANCELLED);
+    eventUpdateReference.set(null);
+    agendaEventService.createEvent(date, List.of(), List.of(), List.of(), null, null, true, organizerId);
+
+    AgendaEventModification cancelled = eventUpdateReference.get();
+    assertNotNull("the save broadcast an update", cancelled);
+    assertEquals(Set.of(AgendaEventModificationType.DELETED), cancelled.getModificationTypes());
+    List<Map<String, String>> told = handedOver(clashService -> {
+      AgendaEventClashAlertListener listener = new AgendaEventClashAlertListener();
+      ReflectionTestUtils.setField(listener, "clashAlertService", clashService);
+      listener.onEvent(new org.exoplatform.services.listener.Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, cancelled, null));
+    });
+    assertEquals("", keptBy(told, dateKey));
+    assertTrue("nothing but closed clashes: " + told,
+               told.stream().allMatch(map -> map.get("scope") != null && "".equals(map.get("keep"))));
   }
 
   /**

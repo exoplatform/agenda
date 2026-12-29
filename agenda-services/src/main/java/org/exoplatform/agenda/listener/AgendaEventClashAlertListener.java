@@ -104,7 +104,10 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
                                          event.getData() instanceof EventAttendeeList attendees ? attendees : null);
         } else {
           boolean moved = modification.hasModifiedDate();
-          boolean changed = moved || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED);
+          // A full save that cancels a meeting and notifies its attendees is
+          // told as DELETED alone
+          boolean changed = moved || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED)
+              || modification.hasModification(AgendaEventModificationType.DELETED);
           boolean recurrenceChanged = modification.hasModification(AgendaEventModificationType.RECURRENCE_UPDATED);
           // A new time zone alone moves the dates past its next change of offset
           if (changed || recurrenceChanged || modification.hasModification(AgendaEventModificationType.TIMEZONE_UPDATED)) {

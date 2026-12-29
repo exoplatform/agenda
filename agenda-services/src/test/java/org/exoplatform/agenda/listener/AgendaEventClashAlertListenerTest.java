@@ -136,6 +136,28 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
+   * A full save that cancels a meeting and notifies its attendees is told as
+   * deleted alone: it is handed over as a change that is no move. The status
+   * and DELETED are not told together today: that case guards against a double
+   * hand-over. Mutants: DELETED ignored on an update; a second hand-over for
+   * it.
+   */
+  @Test
+  void aCancellationToldAsDeletedIsHandedOverOnce() {
+    AgendaEventModification notified = new AgendaEventModification(20L, 1L, 2L);
+    notified.addModificationType(AgendaEventModificationType.DELETED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, notified, null));
+    verify(clashAlertService).eventChanged(20L, 2L, null, null, null);
+
+    AgendaEventModification both = new AgendaEventModification(21L, 1L, 2L);
+    both.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
+    both.addModificationType(AgendaEventModificationType.DELETED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, both, null));
+    verify(clashAlertService).eventChanged(21L, 2L, null, null, null);
+    verify(clashAlertService, never()).eventDeleted(anyLong(), any(), any());
+  }
+
+  /**
    * A new answer is handed over; the same answer again is told apart, since
    * only a series reads it. Mutants: the old answer not compared; the same
    * answer dropped.
