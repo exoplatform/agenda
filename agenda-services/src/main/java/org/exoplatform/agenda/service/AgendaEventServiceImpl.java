@@ -1839,7 +1839,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
         writeCapacityReachedDate(continuationId);
       }
     }
-    shortenSeries(series, splitFrom, userIdentityId);
+    shortenSeries(series, continuationId, splitFrom, userIdentityId);
 
     // Published once the step commits. The answers are already carried over
     // or started over: the listener that starts them over on a creation
@@ -2276,9 +2276,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * Ends a split series the day before its continuation starts, in its own
    * zone: its count goes, the count winning over the end, and the rows of
    * its attendees end at the split date. The change is published as an
-   * update of the series.
+   * update of the series, which names the continuation.
    */
-  private void shortenSeries(Event series, ZonedDateTime splitFrom, long userIdentityId) {
+  private void shortenSeries(Event series, long continuationId, ZonedDateTime splitFrom, long userIdentityId) {
     Event shortened = series.clone();
     EventRecurrence recurrence = series.getRecurrence().clone();
     recurrence.setCount(0);
@@ -2293,6 +2293,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                              userIdentityId);
     eventModifications.addModificationType(AgendaEventModificationType.UPDATED);
     Utils.detectEventModifiedFields(shortened, series, eventModifications);
+    eventModifications.setFollowingEventId(continuationId);
     Event updatedEvent = agendaEventStorage.updateEvent(shortened);
     endSeriesRowsAt(series.getId(), splitFrom);
     Utils.broadcastEvent(listenerService,

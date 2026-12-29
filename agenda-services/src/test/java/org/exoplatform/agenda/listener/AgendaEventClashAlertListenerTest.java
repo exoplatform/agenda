@@ -23,10 +23,12 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
@@ -98,7 +100,7 @@ class AgendaEventClashAlertListenerTest {
     AgendaEventModification title = new AgendaEventModification(20L, 1L, 2L);
     title.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, title, null));
-    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
+    verifyNoInteractions(clashAlertService);
 
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.START_DATE_UPDATED);
@@ -134,13 +136,37 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
-   * A new answer is handed over; the same answer again is not. Mutant: the
-   * old answer not compared.
+   * A full save that cancels a meeting and notifies its attendees is told as
+   * deleted alone: it is handed over as a change that is no move. The status
+   * and DELETED are not told together today: that case guards against a double
+   * hand-over. Mutants: DELETED ignored on an update; a second hand-over for
+   * it.
+   */
+  @Test
+  void aCancellationToldAsDeletedIsHandedOverOnce() {
+    AgendaEventModification notified = new AgendaEventModification(20L, 1L, 2L);
+    notified.addModificationType(AgendaEventModificationType.DELETED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, notified, null));
+    verify(clashAlertService).eventChanged(20L, 2L, null, null, null);
+
+    AgendaEventModification both = new AgendaEventModification(21L, 1L, 2L);
+    both.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
+    both.addModificationType(AgendaEventModificationType.DELETED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, both, null));
+    verify(clashAlertService).eventChanged(21L, 2L, null, null, null);
+    verify(clashAlertService, never()).eventDeleted(anyLong(), any(), any());
+  }
+
+  /**
+   * A new answer is handed over; the same answer again is told apart, since
+   * only a series reads it. Mutants: the old answer not compared; the same
+   * answer dropped.
    */
   @Test
   void onlyANewAnswerIsHandedOver() {
     EventAttendee accepted = new EventAttendee(1L, 10L, 5L, EventAttendeeResponse.ACCEPTED);
     listener.onEvent(new Event<>(Utils.POST_EVENT_RESPONSE_SAVED, accepted, accepted));
+    verify(clashAlertService).sameAnswerGiven(10L, 5L);
     verify(clashAlertService, never()).attendeeAnswered(anyLong(), anyLong());
 
     listener.onEvent(new Event<>(Utils.POST_EVENT_RESPONSE_SAVED,
@@ -163,8 +189,42 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
+   * A change of a series is handed over with the series that holds its
+   * following dates, one of its recurrence or time zone alone included.
+   * Mutants: either not listened to; the following series left out.
+   */
+  @Test
+  void aChangeOfTheRecurrenceIsHandedOver() {
+    AgendaEventModification shortened = new AgendaEventModification(20L, 1L, 2L);
+    shortened.addModificationType(AgendaEventModificationType.RECURRENCE_UPDATED);
+    shortened.setFollowingEventId(30L);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, shortened, null));
+
+    verify(clashAlertService).seriesChanged(20L, 30L, true);
+
+    AgendaEventModification otherZone = new AgendaEventModification(21L, 1L, 2L);
+    otherZone.addModificationType(AgendaEventModificationType.TIMEZONE_UPDATED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, otherZone, null));
+
+    verify(clashAlertService).seriesChanged(21L, 0L, false);
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  /**
+   * An alert EVA asks to check is handed over; anything but a map is not.
+   */
+  @Test
+  void anAlertToCheckIsHandedOver() {
+    listener.onEvent(new Event<>(AgendaEventClashAlertService.CHECK_EVENT, null, "not a map"));
+    verifyNoInteractions(clashAlertService);
+
+    listener.onEvent(new Event<>(AgendaEventClashAlertService.CHECK_EVENT, null, Map.of("user", "mary")));
+    verify(clashAlertService).checkAlert(Map.of("user", "mary"));
+  }
+
+  /**
    * It listens, asynchronously, to the changes, answers and deletes of
-   * meetings. Mutants: a registration, @Asynchronous or @PostConstruct
+   * meetings, and to the alerts to check. Mutants: a registration, @Asynchronous or @PostConstruct
    * removed.
    *
    * @throws Exception never: the method exists
@@ -176,6 +236,7 @@ class AgendaEventClashAlertListenerTest {
     verify(listenerService).addListener(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, listener);
     verify(listenerService).addListener(Utils.POST_EVENT_RESPONSE_SAVED, listener);
     verify(listenerService).addListener(Utils.POST_DELETE_AGENDA_EVENT_EVENT, listener);
+    verify(listenerService).addListener(AgendaEventClashAlertService.CHECK_EVENT, listener);
     assertTrue(AgendaEventClashAlertListener.class.isAnnotationPresent(Asynchronous.class));
     assertTrue(AgendaEventClashAlertListener.class.getMethod("init").isAnnotationPresent(PostConstruct.class));
   }

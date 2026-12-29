@@ -16,6 +16,9 @@
  */
 package org.exoplatform.agenda.listener;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -39,10 +42,10 @@ import jakarta.annotation.PostConstruct;
 
 /**
  * Hands EVA's alerts (EXO-97365) the clashes a meeting's change makes, and
- * retires the ones it resolves. Glue only: on a meeting's new dates or
- * status, an attendee's answer or a meeting's delete, it calls
- * {@link AgendaEventClashAlertService}, asynchronously, so the change never
- * waits, and never fails it.
+ * retires the ones it resolves. Glue only: on a meeting's new dates, status,
+ * recurrence or time zone, an attendee's answer, a meeting's delete or an alert EVA
+ * asks to check, it calls {@link AgendaEventClashAlertService},
+ * asynchronously, so the change never waits, and never fails it.
  */
 @Component
 @Asynchronous
@@ -57,44 +60,66 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
   private ListenerService              listenerService;
 
   /**
-   * Listens to the changes, answers and deletes of meetings.
+   * Listens to the changes, answers and deletes of meetings, and to the
+   * alerts EVA asks to check.
    */
   @PostConstruct
   public void init() {
     listenerService.addListener(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, this);
     listenerService.addListener(Utils.POST_EVENT_RESPONSE_SAVED, this);
     listenerService.addListener(Utils.POST_DELETE_AGENDA_EVENT_EVENT, this);
+    listenerService.addListener(AgendaEventClashAlertService.CHECK_EVENT, this);
   }
 
   /**
    * @param event a change of a meeting, whose source is what changed; an
-   *          answer, whose data is the attendee's row; or a delete, whose
-   *          data is the attendees read before it
+   *          answer, whose data is the attendee's row; a delete, whose data is
+   *          the attendees read before it; or an alert to check, whose data is
+   *          a {@code Map<String, String>}
    */
   @Override
   @ContainerTransactional
   public void onEvent(Event<Object, Object> event) {
     try {
-      if (Utils.POST_EVENT_RESPONSE_SAVED.equals(event.getEventName())) {
+      if (AgendaEventClashAlertService.CHECK_EVENT.equals(event.getEventName())) {
+        if (event.getData() instanceof Map<?, ?> data) {
+          Map<String, String> alert = new HashMap<>();
+          data.forEach((key, value) -> alert.put(String.valueOf(key), value == null ? null : String.valueOf(value)));
+          clashAlertService.checkAlert(alert);
+        }
+      } else if (Utils.POST_EVENT_RESPONSE_SAVED.equals(event.getEventName())) {
         // NEEDS_ACTION is no answer an attendee gives: it is the start over of
         // a move, whose clashes the update itself hands over
-        if (event.getData() instanceof EventAttendee attendee
-            && attendee.getResponse() != EventAttendeeResponse.NEEDS_ACTION
-            && (!(event.getSource() instanceof EventAttendee old) || old.getResponse() != attendee.getResponse())) {
-          clashAlertService.attendeeAnswered(attendee.getEventId(), attendee.getIdentityId());
+        if (event.getData() instanceof EventAttendee attendee && attendee.getResponse() != EventAttendeeResponse.NEEDS_ACTION) {
+          if (event.getSource() instanceof EventAttendee old && old.getResponse() == attendee.getResponse()) {
+            clashAlertService.sameAnswerGiven(attendee.getEventId(), attendee.getIdentityId());
+          } else {
+            clashAlertService.attendeeAnswered(attendee.getEventId(), attendee.getIdentityId());
+          }
         }
       } else if (event.getSource() instanceof AgendaEventModification modification) {
         if (Utils.POST_DELETE_AGENDA_EVENT_EVENT.equals(event.getEventName())) {
           clashAlertService.eventDeleted(modification.getEventId(),
                                          modification.getFormerEvent(),
                                          event.getData() instanceof EventAttendeeList attendees ? attendees : null);
-        } else if (modification.hasModifiedDate() || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED)) {
+        } else {
           boolean moved = modification.hasModifiedDate();
-          clashAlertService.eventChanged(modification.getEventId(),
-                                         modification.getModifierId(),
-                                         moved ? modification.getFormerStart() : null,
-                                         moved ? modification.getFormerEnd() : null,
-                                         moved ? modification.getFormerAcceptedIdentityIds() : null);
+          // A full save that cancels a meeting and notifies its attendees is
+          // told as DELETED alone
+          boolean changed = moved || modification.hasModification(AgendaEventModificationType.STATUS_UPDATED)
+              || modification.hasModification(AgendaEventModificationType.DELETED);
+          boolean recurrenceChanged = modification.hasModification(AgendaEventModificationType.RECURRENCE_UPDATED);
+          // A new time zone alone moves the dates past its next change of offset
+          if (changed || recurrenceChanged || modification.hasModification(AgendaEventModificationType.TIMEZONE_UPDATED)) {
+            clashAlertService.seriesChanged(modification.getEventId(), modification.getFollowingEventId(), recurrenceChanged);
+          }
+          if (changed) {
+            clashAlertService.eventChanged(modification.getEventId(),
+                                           modification.getModifierId(),
+                                           moved ? modification.getFormerStart() : null,
+                                           moved ? modification.getFormerEnd() : null,
+                                           moved ? modification.getFormerAcceptedIdentityIds() : null);
+          }
         }
       }
     } catch (RuntimeException e) {

@@ -34,6 +34,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -510,22 +511,154 @@ class AgendaEventClashAlertServiceTest {
   }
 
   /**
-   * A change of a series, or an answer to it, reads nothing of the series
-   * itself. Mutant: the series test dropped, on either.
+   * A change of a series, or an answer to it, reads no calendar and hands over
+   * no clash: it asks EVA for the alerts open on its dates, all users' or the
+   * one who answered. A single meeting asks for none unless its recurrence
+   * changed. Mutants: the user left out of an answer's request, or named in a
+   * change's.
    *
    * @throws Exception never: the services declare it
    */
   @Test
-  void aSeriesItselfIsNotRead() throws Exception {
+  void aSeriesAsksForItsOpenAlertsOnly() throws Exception {
     Event series = event(5L, START, START.plusHours(2), "Weekly");
     series.setRecurrence(new EventRecurrence());
     when(eventService.getEventById(5L)).thenReturn(series);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(2), "Review"));
+    user(1L, "mary");
 
     assertEquals(0, service.eventChanged(5L, 2L, START.plusHours(5), START.plusHours(7)));
+    service.seriesChanged(5L, 6L, false);
     service.attendeeAnswered(5L, 1L);
+    service.seriesChanged(20L, 0L, false);
+    service.seriesChanged(20L, 0L, true);
 
+    List<Map<String, String>> broadcasts = broadcasts(3);
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "6"), broadcasts.get(0));
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "0", "user", "mary", "reopen", "true"),
+                 broadcasts.get(1));
+    assertEquals("event:20", broadcasts.get(2).get("recheck"));
     verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(conflictService, never()).getScheduleConflicts(any(), any(), anyLong());
+  }
+
+  /**
+   * An alert resolved before is open again only when the user's own answer
+   * asked for it and they accept both meetings. Mutants: the request not read;
+   * either answer not read.
+   *
+   * @throws Exception never: the listener service declares it
+   */
+  @Test
+  void anAlertIsOpenAgainOnlyWhenTheUserAcceptsBoth() throws Exception {
+    Event series = event(5L, START, START.plusHours(1), "Weekly");
+    series.setRecurrence(new EventRecurrence());
+    when(eventService.getEventById(5L)).thenReturn(series);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(1), "Review"));
+    when(eventService.getExceptionalOccurrenceEvent(eq(5L), any())).thenReturn(date(30L, START, START, START.plusHours(1), "Weekly"));
+    Identity mary = new Identity(OrganizationIdentityProvider.NAME, "mary");
+    mary.setId("1");
+    when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
+    Map<String, String> alert = new HashMap<>(Map.of("kind", "MEETING_CLASH", "user", "mary", "series", "5", "following", "0"));
+    alert.put("item", "event:20|event:5@" + START.toEpochSecond());
+    alert.put("reopen", "true");
+
+    answers(EventAttendeeResponse.ACCEPTED, EventAttendeeResponse.ACCEPTED);
+    service.checkAlert(alert);
+    answers(EventAttendeeResponse.NEEDS_ACTION, EventAttendeeResponse.ACCEPTED);
+    service.checkAlert(alert);
+    answers(EventAttendeeResponse.ACCEPTED, EventAttendeeResponse.NEEDS_ACTION);
+    service.checkAlert(alert);
+    answers(EventAttendeeResponse.ACCEPTED, EventAttendeeResponse.ACCEPTED);
+    alert.remove("reopen");
+    service.checkAlert(alert);
+
+    assertEquals(List.of("true", "false", "false", "false"), broadcasts(4).stream().map(map -> map.get("reopen")).toList());
+  }
+
+  /**
+   * The answer an attendee already had is read again on a series, whose other
+   * dates may have had another one, and not on a single meeting. Mutants: the
+   * series test dropped; nothing asked for.
+   *
+   * @throws Exception never: the listener service declares it
+   */
+  @Test
+  void theSameAnswerIsReadAgainOnASeriesOnly() throws Exception {
+    Event series = event(5L, START, START.plusHours(2), "Weekly");
+    series.setRecurrence(new EventRecurrence());
+    when(eventService.getEventById(5L)).thenReturn(series);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(2), "Review"));
+    user(1L, "mary");
+
+    service.sameAnswerGiven(20L, 1L);
+    service.sameAnswerGiven(5L, 1L);
+
+    assertEquals("event:5", broadcasts(1).get(0).get("recheck"));
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+  }
+
+  /**
+   * An alert that names no date of the series, or lacks its user, kind or
+   * second meeting, is left as it is. Mutants: each test dropped.
+   *
+   * @throws Exception never: the listener service declares it
+   */
+  @Test
+  void anAlertOfAnotherItemIsLeftAsItIs() throws Exception {
+    Map<String, String> alert = Map.of("kind", "MEETING_CLASH", "user", "mary", "series", "5", "following", "0");
+    for (String item : List.of("event:20|event:51@1800", "event:5@1800", "event:20|event:51")) {
+      Map<String, String> other = new HashMap<>(alert);
+      other.put("item", item);
+      service.checkAlert(other);
+    }
+    Map<String, String> noUser = new HashMap<>(alert);
+    noUser.put("item", "event:20|event:5@1800");
+    noUser.remove("user");
+    service.checkAlert(noUser);
+    Map<String, String> otherKind = new HashMap<>(alert);
+    otherKind.put("item", "event:20|event:5@1800");
+    otherKind.put("kind", "TASK_DUE_SOON");
+    service.checkAlert(otherKind);
+
     verify(listenerService, never()).broadcast(any(), any(), any());
+  }
+
+  /**
+   * A clash with a date the user is asked to answer again stands; one with a
+   * date, or another meeting, they declined or left does not. Mutants:
+   * NEEDS_ACTION read as a decline; the other meeting's answer not read; a
+   * missing attendee read as present.
+   *
+   * @throws Exception never: the listener service declares it
+   */
+  @Test
+  void aClashStandsWhileTheUserDeclinedNeither() throws Exception {
+    Event series = event(5L, START, START.plusHours(1), "Weekly");
+    series.setRecurrence(new EventRecurrence());
+    when(eventService.getEventById(5L)).thenReturn(series);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(1), "Review"));
+    Event row = date(30L, START, START, START.plusHours(1), "Weekly");
+    when(eventService.getExceptionalOccurrenceEvent(eq(5L), any())).thenReturn(row);
+    Identity mary = new Identity(OrganizationIdentityProvider.NAME, "mary");
+    mary.setId("1");
+    when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
+    String item = "event:20|event:5@" + START.toEpochSecond();
+    Map<String, String> alert = Map.of("kind", "MEETING_CLASH", "user", "mary", "item", item, "series", "5", "following", "0");
+
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+    when(attendeeService.getEventAttendees(30L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.NEEDS_ACTION))));
+    service.checkAlert(alert);
+    assertEquals(item, broadcasts(1).get(0).get("refresh"));
+    assertEquals("false", broadcasts(1).get(0).get("reopen"));
+
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.DECLINED))));
+    service.checkAlert(alert);
+    assertEquals(item, broadcasts(2).get(1).get("scope"));
+
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(2L, EventAttendeeResponse.ACCEPTED))));
+    service.checkAlert(alert);
+    assertEquals(item, broadcasts(3).get(2).get("scope"));
   }
 
   /**
@@ -582,6 +715,15 @@ class AgendaEventClashAlertServiceTest {
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:5@" + START.toEpochSecond(), "keep", ""),
                  broadcasts.get(0));
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(1));
+  }
+
+  /**
+   * @param single user 1's answer to meeting 20
+   * @param date their answer to the date stored in row 30
+   */
+  private void answers(EventAttendeeResponse single, EventAttendeeResponse date) {
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, single))));
+    when(attendeeService.getEventAttendees(30L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, date))));
   }
 
   /**
