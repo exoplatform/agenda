@@ -22,8 +22,10 @@ import static io.meeds.mcp.server.util.McpToolUtils.formatDate;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -175,7 +177,18 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private static final String                MSG_USER_NOT_ALLOWED_TO_UPDATE       =
                                                                             "User isn't allowed to update the event with id %s";
 
+  private static final String                MSG_NO_SUCH_DATE                     =
+                                                                  "Event with id %s has no date on %s: nothing was cancelled. Read its dates first";
+
+  private static final String                MSG_DATE_POLL_NOT_MOVED              =
+                                                                         "Event with id %s is a date poll, which can't be moved here: its proposed dates are changed in the agenda. Nothing was changed, and no vote is lost";
+
   private static final ZoneOffset            TIMEZONE                             = ZoneOffset.UTC;
+
+  /** Length of a day written alone, « 2027-03-01 ». */
+  private static final int                   DAY_LENGTH                           = 10;
+
+  private static final LocalTime             LAST_MINUTE                          = LocalTime.of(23, 59);
 
   private static final int                   MAX_LIMIT                            = 100;
 
@@ -458,16 +471,34 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     cancelSingleOccurrence(eventId, toZonedDateTime(occurrenceId), getCurrentUserIdentityId());
   }
 
-  // Cancel a single occurrence of a recurring event: create the exceptional occurrence for that date, then set its
-  // status to CANCELLED. The computed occurrence for that date is then skipped (an exceptional occurrence exists) and
-  // the cancelled exceptional itself is hidden (event listing only returns CONFIRMED), while every other occurrence
-  // (before and after) is preserved.
+  /**
+   * Cancels one date of a series: the date gets a row of its own, whose status
+   * is then cancelled, so that the series skips it and keeps every date before
+   * and after it. The other people invited to that date are told it is
+   * cancelled, once, unless it is already over.
+   *
+   * @param eventId the series
+   * @param occurrenceId the date to cancel
+   * @param userIdentityId identity of the user who cancels it
+   * @throws IllegalArgumentException when the series has no such date
+   * @throws AgendaException when the date can't be saved
+   * @throws IllegalAccessException when the user can't change the event
+   * @throws ObjectNotFoundException when the event doesn't exist
+   */
   private void cancelSingleOccurrence(long eventId,
                                       ZonedDateTime occurrenceId,
                                       long userIdentityId) throws AgendaException,
                                                            IllegalAccessException,
                                                            ObjectNotFoundException {
-    Event exceptionalOccurrence = agendaEventService.saveEventExceptionalOccurrence(eventId, occurrenceId);
+    // The service creates a row for any day between the series' first and last
+    // ones, and finds a date by its UTC day too: a day the series doesn't have
+    // would be told as a cancelled date, or another date cancelled in its place
+    Event series = agendaEventService.getEventById(eventId, TIMEZONE, userIdentityId);
+    Event date = series == null ? null : agendaEventService.getEventOccurrence(eventId, occurrenceId, TIMEZONE, userIdentityId);
+    if (date == null || !Utils.isSameSeriesDate(series, date.getOccurrence().getId(), occurrenceId)) {
+      throw new IllegalArgumentException(MSG_NO_SUCH_DATE.formatted(eventId, occurrenceId));
+    }
+    Event exceptionalOccurrence = agendaEventService.saveEventExceptionalOccurrence(eventId, date.getOccurrence().getId());
     boolean alreadyCancelled = exceptionalOccurrence.getStatus() == EventStatus.CANCELLED;
     agendaEventService.updateEventFields(exceptionalOccurrence.getId(),
                                          Collections.singletonMap("status",
@@ -476,7 +507,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                          false,
                                          userIdentityId);
     List<EventAttendee> attendees = getExistingEventAttendees(exceptionalOccurrence.getId());
-    if (!alreadyCancelled && isAnyoneElseInvited(attendees, userIdentityId)) {
+    if (!alreadyCancelled && !isPast(exceptionalOccurrence.getEnd()) && isAnyoneElseInvited(attendees, userIdentityId)) {
+      // The messages name the person the event says changed it, and the ones on
+      // the site and on mobile leave that person out
+      exceptionalOccurrence.setModifierId(userIdentityId);
       // Told here: a change of fields would announce a modified date, not a
       // cancelled one
       AgendaEventModification cancellation = new AgendaEventModification(exceptionalOccurrence.getId(),
@@ -515,46 +549,193 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     return (location != null && !StringUtils.equals(location, StringUtils.defaultString(stored.getLocation())))
         || isDateChanged(stored.getStart(), start, stored.isAllDay())
         || isDateChanged(stored.getEnd(), end, stored.isAllDay())
-        || (recurrence != null && !isSameRecurrence(stored.getRecurrence(), recurrence));
+        || (recurrence != null && !isSameRecurrence(stored, recurrence));
+  }
+
+  /**
+   * Whether an event is over both as stored and as changed, in which case
+   * nobody is told of the change. A series is over after its last date; one
+   * without an end is stored as ending ten years after its start.
+   *
+   * @param stored the event as stored
+   * @param newStart its start once changed, null when it isn't valid
+   * @param newEnd its end once changed, null when it isn't valid
+   * @param recurrence new repetition, null when not given
+   * @return true when the event is over before and after the change
+   */
+  private static boolean isOverBeforeAndAfter(Event stored,
+                                              ZonedDateTime newStart,
+                                              ZonedDateTime newEnd,
+                                              EventRecurrence recurrence) {
+    ZonedDateTime storedEnd = stored.getEnd();
+    ZonedDateTime lastEnd = stored.getRecurrence() == null ? storedEnd : stored.getRecurrence().getOverallEnd();
+    if (newStart == null || newEnd == null || !isPast(lastEnd)) {
+      return false;
+    }
+    if (recurrence == null || isSameRecurrence(stored, recurrence)) {
+      return isPast(lastEnd.plus(Duration.between(storedEnd, newEnd)));
+    }
+    return !hasDateToCome(stored, newStart, newEnd, recurrence);
+  }
+
+  /**
+   * Whether an event given a new repetition has a date that isn't over.
+   *
+   * @param stored the event as stored
+   * @param start its start once changed
+   * @param end its end once changed
+   * @param recurrence its new repetition
+   * @return true when one of its dates ends later than now, or when it has no
+   *         last date
+   */
+  private static boolean hasDateToCome(Event stored, ZonedDateTime start, ZonedDateTime end, EventRecurrence recurrence) {
+    if (recurrence.getUntil() == null && recurrence.getCount() <= 0) {
+      return true;
+    }
+    Event changed = stored.clone();
+    changed.setStart(start);
+    changed.setEnd(end);
+    changed.setRecurrence(recurrence);
+    if (changed.getTimeZoneId() == null) {
+      changed.setTimeZoneId(TIMEZONE);
+    }
+    // From early enough to find a date begun before today and not over yet
+    LocalDate from = LocalDate.now(TIMEZONE).minusDays(Duration.between(start, end).toDays() + 2);
+    return Utils.getOccurrences(changed, from, null, 0).stream().anyMatch(date -> !isPast(date.getEnd()));
+  }
+
+  /**
+   * @param end when an event ends, null when it never does
+   * @return true when it is over
+   */
+  private static boolean isPast(ZonedDateTime end) {
+    return end != null && end.isBefore(ZonedDateTime.now(TIMEZONE));
+  }
+
+  /**
+   * Refuses to move a date poll: its proposed dates would stay as they are,
+   * while every vote would be erased.
+   *
+   * @param stored the event as stored
+   * @param start new start, null when not given
+   * @param end new end, null when not given
+   * @throws IllegalArgumentException when the event is a date poll and its
+   *           start or its end would change
+   */
+  static void checkDatePollNotMoved(Event stored, String start, String end) {
+    if (stored.getStatus() == EventStatus.TENTATIVE
+        && (isDateChanged(stored.getStart(), start, stored.isAllDay()) || isDateChanged(stored.getEnd(), end, stored.isAllDay()))) {
+      throw new IllegalArgumentException(MSG_DATE_POLL_NOT_MOVED.formatted(stored.getId()));
+    }
+  }
+
+  /**
+   * Reads the day given for an all-day event. The tools return its bounds,
+   * stored as the first and the last minute of a UTC day, in the user's own
+   * offset, which may write another day: given back, they are read in UTC. Any
+   * other time, such as the user's own midnight, names the day it is written
+   * with.
+   *
+   * @param given a day, or a date and time
+   * @return the day it names
+   */
+  private static LocalDate toAllDayDate(String given) {
+    if (given.length() <= DAY_LENGTH) {
+      return LocalDate.parse(given);
+    }
+    ZonedDateTime moment = AgendaDateUtils.parseRFC3339ToZonedDateTime(given, TIMEZONE);
+    LocalTime time = moment.toLocalTime().truncatedTo(ChronoUnit.MINUTES);
+    boolean storedBound = time.equals(LocalTime.MIDNIGHT) || time.equals(LAST_MINUTE);
+    return storedBound ? moment.toLocalDate() : LocalDate.parse(given.substring(0, DAY_LENGTH));
+  }
+
+  /**
+   * Reads a start or an end given for an event as the service stores it.
+   *
+   * @param given the date given
+   * @param allDay whether the event lasts whole days
+   * @param end whether it is its end, the last second of its day when all-day
+   * @return the date, null when blank
+   */
+  private static ZonedDateTime toEventDate(String given, boolean allDay, boolean end) {
+    if (StringUtils.isBlank(given) || !allDay) {
+      return AgendaDateUtils.parseRFC3339ToZonedDateTime(given, TIMEZONE);
+    }
+    ZonedDateTime day = toAllDayDate(given).atStartOfDay(TIMEZONE);
+    return end ? day.plusDays(1).minusSeconds(1) : day;
+  }
+
+  /**
+   * Writes a start or an end for the update of fields, which keeps the first
+   * ten characters of an all-day one.
+   *
+   * @param given the date given
+   * @param date the same, as {@link #toEventDate} reads it, null when blank
+   * @param allDay whether the event lasts whole days
+   * @return the value of the field
+   */
+  private static List<String> toDateField(String given, ZonedDateTime date, boolean allDay) {
+    return Collections.singletonList(allDay && date != null ? AgendaDateUtils.toRFC3339Date(date) : AgendaDateUtils.withOffset(given));
   }
 
   /**
    * @param stored the date as stored
    * @param given the date given, null when not given
    * @param allDay whether only the day counts
-   * @return true when the date given is another one
+   * @return true when the date given is another one; a blank one, which the
+   *         service refuses, isn't
    */
-  private boolean isDateChanged(ZonedDateTime stored, String given, boolean allDay) {
-    if (given == null) {
+  private static boolean isDateChanged(ZonedDateTime stored, String given, boolean allDay) {
+    if (StringUtils.isBlank(given)) {
       return false;
     }
-    return allDay ? !given.trim().startsWith(stored.toLocalDate().toString())
-                  : !toZonedDateTime(given).toInstant().equals(stored.toInstant());
+    return allDay ? !toAllDayDate(given).equals(stored.toLocalDate())
+                  : !toEventDate(given, false, false).toInstant().equals(stored.toInstant());
   }
 
   /**
-   * @param stored the repetition as stored, null for a single event
+   * Compares the stored repetition with the one the tool builds, which gives
+   * no day of the week, of the month or the like: the event then repeats on
+   * its start's own day. The page stores that day, which is the same
+   * repetition; any other stored day is lost, and the dates change.
+   *
+   * @param event the event as stored
    * @param given the repetition given
-   * @return true when both give the same dates for the same start
+   * @return true when both give the same dates for the stored start
    */
-  private boolean isSameRecurrence(EventRecurrence stored, EventRecurrence given) {
-    return stored != null
-        && stored.getFrequency() == given.getFrequency()
+  private static boolean isSameRecurrence(Event event, EventRecurrence given) {
+    EventRecurrence stored = event.getRecurrence();
+    if (stored == null) {
+      return false;
+    }
+    ZonedDateTime start = event.isAllDay() || event.getTimeZoneId() == null ? event.getStart()
+                                                                          : event.getStart().withZoneSameInstant(event.getTimeZoneId());
+    boolean weekly = stored.getFrequency() == EventRecurrenceFrequency.WEEKLY;
+    boolean yearly = stored.getFrequency() == EventRecurrenceFrequency.YEARLY;
+    boolean monthly = stored.getFrequency() == EventRecurrenceFrequency.MONTHLY;
+    return stored.getFrequency() == given.getFrequency()
         && Math.max(1, stored.getInterval()) == given.getInterval()
         && stored.getCount() == given.getCount()
         && Objects.equals(stored.getUntil(), given.getUntil())
-        // The tool gives no day of the week, of the month or the like: a stored
-        // one is lost with the new repetition, and the dates change
-        && Stream.of(stored.getByDay(),
-                     stored.getByMonthDay(),
-                     stored.getByMonth(),
-                     stored.getByYearDay(),
+        && isNoneOrOnly(stored.getByDay(), weekly ? start.getDayOfWeek().name().substring(0, 2) : null)
+        && isNoneOrOnly(stored.getByMonthDay(), monthly || yearly ? String.valueOf(start.getDayOfMonth()) : null)
+        && isNoneOrOnly(stored.getByMonth(), yearly ? String.valueOf(start.getMonthValue()) : null)
+        && Stream.of(stored.getByYearDay(),
                      stored.getByWeekNo(),
                      stored.getBySetPos(),
                      stored.getByHour(),
                      stored.getByMinute(),
                      stored.getBySecond())
                  .allMatch(CollectionUtils::isEmpty);
+  }
+
+  /**
+   * @param values stored values of a repetition
+   * @param only the value the start gives, null for none
+   * @return true when nothing is stored, or that value alone
+   */
+  private static boolean isNoneOrOnly(List<String> values, String only) {
+    return CollectionUtils.isEmpty(values) || (values.size() == 1 && values.get(0).equalsIgnoreCase(only));
   }
 
   /**
@@ -712,6 +893,8 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param failOnConflict true to abort the update when an attendee is busy
    * @return the updated event, with its conflicts report unless the call is
    *         limited to a space
+   * @throws IllegalArgumentException when the event is a date poll and its
+   *           start or its end would change
    * @throws IllegalAccessException when the current user can't edit the event
    * @throws ObjectNotFoundException when the event doesn't exist
    * @throws AgendaException when the event can't be saved
@@ -741,9 +924,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     if (existingEvent == null) {
       throw new ObjectNotFoundException("Agenda Event with id %s not found".formatted(eventId));
     }
+    checkDatePollNotMoved(existingEvent, start, end);
     // Resolve the effective window (new values if provided, else the current event's) for the conflict report
-    ZonedDateTime startDate = start != null ? toZonedDateTime(start) : existingEvent.getStart();
-    ZonedDateTime endDate = end != null ? toZonedDateTime(end) : existingEvent.getEnd();
+    ZonedDateTime startDate = start != null ? toEventDate(start, existingEvent.isAllDay(), false) : existingEvent.getStart();
+    ZonedDateTime endDate = end != null ? toEventDate(end, existingEvent.isAllDay(), true) : existingEvent.getEnd();
     List<EventAttendee> attendees = getExistingEventAttendees(eventId);
     ConflictsModel conflicts = computeConflicts(attendees, startDate, endDate);
     if (Boolean.TRUE.equals(failOnConflict) && !conflicts.isAllAvailable()) {
@@ -753,8 +937,12 @@ public class AgendaEventMcpTool implements McpToolPlugin {
 
     EventRecurrence recurrence = buildRecurrence(recurrenceFrequency, recurrenceInterval, recurrenceUntil, recurrenceCount);
     // Read before the stored event is changed below
+    // A stored date of a series doesn't repeat: the service drops a repetition
+    // given for it
+    EventRecurrence savedRecurrence = existingEvent.getOccurrence() == null ? recurrence : null;
     boolean tellInvited = isAnyoneElseInvited(attendees, userIdentityId)
-        && isTimeOrPlaceChanged(existingEvent, location, start, end, recurrence);
+        && isTimeOrPlaceChanged(existingEvent, location, start, end, savedRecurrence)
+        && !isOverBeforeAndAfter(existingEvent, startDate, endDate, savedRecurrence);
     if (recurrence != null) {
       // Recurrence changes require a full-event update (updateEventFields doesn't support recurrence)
       if (summary != null) {
@@ -794,13 +982,16 @@ public class AgendaEventMcpTool implements McpToolPlugin {
         fieldsToUpdate.put("location", Collections.singletonList(location));
       }
       if (start != null) {
-        fieldsToUpdate.put("start", Collections.singletonList(AgendaDateUtils.withOffset(start)));
+        fieldsToUpdate.put("start", toDateField(start, startDate, existingEvent.isAllDay()));
       }
       if (end != null) {
-        fieldsToUpdate.put("end", Collections.singletonList(AgendaDateUtils.withOffset(end)));
+        fieldsToUpdate.put("end", toDateField(end, endDate, existingEvent.isAllDay()));
       }
       if (!fieldsToUpdate.isEmpty()) {
-        agendaEventService.updateEventFields(eventId, fieldsToUpdate, false, tellInvited, userIdentityId);
+        // A series' change reaches the dates it already stores, as in the page:
+        // else the next days keep the former time people are told is changed
+        boolean updateAllOccurrences = existingEvent.getRecurrence() != null;
+        agendaEventService.updateEventFields(eventId, fieldsToUpdate, updateAllOccurrences, tellInvited, userIdentityId);
       }
     }
     AgendaEventModel model = getAgendaEventById(eventId);

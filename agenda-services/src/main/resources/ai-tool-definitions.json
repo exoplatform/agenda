@@ -166,7 +166,7 @@
     {
       "name": "update_agenda_event",
       "title": "Update an agenda event",
-      "description": "Patch / update an agenda event (only provided optional fields are updated). When the start, the end, the repetition or the location changes, the other invited people are told of it; a new summary or description alone is told to nobody. Returns the attendee conflict report for the event's window; in a run limited to a space, the conflict report is left out.",
+      "description": "Patch / update an agenda event (only provided optional fields are updated). When the start, the end, the repetition or the location changes, the other invited people are told of it; a new summary or description alone is told to nobody. Nobody is told about an event that is already over. A date poll can't be moved: its proposed dates are changed in the agenda. Returns the attendee conflict report for the event's window; in a run limited to a space, the conflict report is left out.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -329,7 +329,7 @@
     {
       "name": "cancel_agenda_event",
       "title": "Cancel an agenda event",
-      "description": "Cancel an agenda event. Without occurrence_id the whole event is declined for the current user. With occurrence_id, ONLY that single occurrence of a recurring series is removed; occurrences before AND after that date are kept, and the other invited people are told that this date is cancelled.",
+      "description": "Cancel an agenda event. Without occurrence_id the whole event is declined for the current user. With occurrence_id, ONLY that single occurrence of a recurring series is removed; occurrences before AND after that date are kept, and the other invited people are told that this date is cancelled, unless it is already over.",
       "input_schema": {
         "type": "object",
         "properties": {

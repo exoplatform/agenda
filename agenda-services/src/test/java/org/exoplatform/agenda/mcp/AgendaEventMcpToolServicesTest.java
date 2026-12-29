@@ -19,6 +19,7 @@ package org.exoplatform.agenda.mcp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -57,6 +58,7 @@ import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
+import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.constant.EventVisibility;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
@@ -231,6 +233,105 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     verify(attendeeService, times(1)).sendInvitations(any(),
                                                       any(),
                                                       argThat(m -> m.hasModification(AgendaEventModificationType.START_DATE_UPDATED)));
+  }
+
+  /**
+   * A series moved through the tool moves the dates it already stores too: the
+   * next days are kept ready for their reminders, and would else show the
+   * former time.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aMovedSeriesMovesTheDatesItAlreadyStores() throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    long seriesId = createEvent(series, userId, testuser1Identity, testuser2Identity).getId();
+    agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(1));
+    restartTransaction();
+
+    tool.updateAgendaEvent(seriesId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null);
+    restartTransaction();
+
+    Event date = agendaEventService.getEventOccurrence(seriesId, start.plusDays(1).plusHours(2), ZoneOffset.UTC, userId);
+    assertEquals(start.plusDays(1).plusHours(2).toInstant(), date.getStart().toInstant());
+  }
+
+  /**
+   * A series moved by a few hours keeps the dates somebody answered, changed
+   * or cancelled: each follows the new time with its own room or its
+   * cancellation. An answer given for one date starts over like the others,
+   * since its hour changed too.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aMovedSeriesKeepsTheDatesAnsweredChangedOrCancelled() throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    long invitedId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    series.getRecurrence().setUntil(start.plusDays(28).toLocalDate());
+    long seriesId = createEvent(series, userId, testuser1Identity, testuser2Identity).getId();
+    long answeredId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(7)).getId();
+    agendaEventAttendeeService.sendEventResponse(answeredId, invitedId, EventAttendeeResponse.ACCEPTED);
+    long changedId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(14)).getId();
+    agendaEventService.updateEventFields(changedId, Map.of("location", List.of("Own room")), false, false, userId);
+    tool.cancelAgendaEvent(seriesId, format(start.plusDays(21)));
+    restartTransaction();
+    assertEquals(EventAttendeeResponse.ACCEPTED, agendaEventAttendeeService.getEventResponse(answeredId, null, invitedId));
+
+    tool.updateAgendaEvent(seriesId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null);
+    restartTransaction();
+
+    Event answered = agendaEventService.getEventById(answeredId, ZoneOffset.UTC, userId);
+    assertEquals(start.plusDays(7).plusHours(2).toInstant(), answered.getStart().toInstant());
+    assertEquals(EventAttendeeResponse.NEEDS_ACTION, agendaEventAttendeeService.getEventResponse(answeredId, null, invitedId));
+    Event changed = agendaEventService.getEventById(changedId, ZoneOffset.UTC, userId);
+    assertEquals("Own room", changed.getLocation());
+    assertEquals(start.plusDays(14).plusHours(2).toInstant(), changed.getStart().toInstant());
+    Event cancelled = agendaEventService.getEventOccurrence(seriesId, start.plusDays(21).plusHours(2), ZoneOffset.UTC, userId);
+    assertEquals(EventStatus.CANCELLED, cancelled.getStatus());
+  }
+
+  /**
+   * A day a weekly series doesn't have isn't cancelled, and stores nothing.
+   *
+   * @throws Exception when the series can't be created
+   */
+  @Test
+  public void aDayTheSeriesDoesNotHaveIsNotCancelled() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    series.getRecurrence().setUntil(start.plusDays(21).toLocalDate());
+    long seriesId = createEvent(series, Long.parseLong(testuser1Identity.getId()), testuser1Identity, testuser2Identity).getId();
+    restartTransaction();
+    int stored = agendaEventService.getExceptionalOccurrenceEvents(seriesId, ZoneOffset.UTC, Long.parseLong(testuser1Identity.getId())).size();
+    clearInvocations(attendeeService);
+
+    String nextDay = format(start.plusDays(8));
+    assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(seriesId, nextDay));
+
+    assertEquals(stored,
+                 agendaEventService.getExceptionalOccurrenceEvents(seriesId, ZoneOffset.UTC, Long.parseLong(testuser1Identity.getId())).size());
+    verify(attendeeService, never()).sendInvitations(any(), any(), any());
+
+    // Another hour of the date's day: the row stored is the date's own
+    tool.cancelAgendaEvent(seriesId, format(start.plusDays(7).withHour(0)));
+    long userId = Long.parseLong(testuser1Identity.getId());
+    assertTrue(agendaEventService.getExceptionalOccurrenceEvents(seriesId, ZoneOffset.UTC, userId)
+                                 .stream()
+                                 .anyMatch(e -> e.getStatus() == EventStatus.CANCELLED
+                                                && e.getOccurrence().getId().toInstant().equals(start.plusDays(7).toInstant())));
+    verify(attendeeService, times(1)).sendInvitations(argThat(e -> e.getModifierId() == Long.parseLong(testuser1Identity.getId())),
+                                                      any(),
+                                                      argThat(m -> m.hasModification(AgendaEventModificationType.DELETED)));
   }
 
   /**
