@@ -98,7 +98,7 @@ class AgendaEventRestDatePollsSizeTest {
     assertEquals(4, eventList.getSize());
     assertEquals(10, eventList.getLimit());
     assertNull(eventList.getEvents());
-    verify(agendaEventService, never()).getEventDatePolls(any(), any(), anyLong());
+    verify(agendaEventService, never()).getEventDatePolls(any(), any(), anyLong(), any());
   }
 
   /**
@@ -109,14 +109,14 @@ class AgendaEventRestDatePollsSizeTest {
   @Test
   void theListComesWithItsSizeOtherwise() throws Exception {
     when(agendaEventService.countEventDatePolls(any(), eq(USER))).thenReturn(4L);
-    when(agendaEventService.getEventDatePolls(any(), any(), eq(USER))).thenReturn(List.of());
+    when(agendaEventService.getEventDatePolls(any(), any(), eq(USER), any())).thenReturn(List.of());
 
     EventList eventList = (EventList) datePolls(false).getEntity();
 
     assertEquals(4, eventList.getSize());
     assertEquals(10, eventList.getLimit());
     assertEquals(List.of(), eventList.getEvents());
-    verify(agendaEventService).getEventDatePolls(any(), any(), eq(USER));
+    verify(agendaEventService).getEventDatePolls(any(), any(), eq(USER), any());
   }
 
   /**
@@ -127,7 +127,7 @@ class AgendaEventRestDatePollsSizeTest {
   @Test
   void aRefusedCalendarHasTheSameStatusInBoth() throws Exception {
     when(agendaEventService.countEventDatePolls(any(), eq(USER))).thenThrow(new IllegalAccessException("refused"));
-    when(agendaEventService.getEventDatePolls(any(), any(), eq(USER))).thenThrow(new IllegalAccessException("refused"));
+    when(agendaEventService.getEventDatePolls(any(), any(), eq(USER), any())).thenThrow(new IllegalAccessException("refused"));
 
     int listStatus = datePolls(false).getStatus();
 
