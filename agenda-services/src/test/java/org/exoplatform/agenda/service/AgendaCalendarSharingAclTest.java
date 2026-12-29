@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -34,12 +35,15 @@ import static org.mockito.Mockito.when;
 
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.Set;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +60,8 @@ import org.exoplatform.agenda.model.AgendaEventSearchFilter;
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendeeList;
+import org.exoplatform.agenda.model.EventAttendee;
+import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.model.EventFilter;
 import org.exoplatform.agenda.model.EventOccurrence;
 import org.exoplatform.agenda.model.EventRecurrence;
@@ -102,6 +108,8 @@ class AgendaCalendarSharingAclTest {
   private static final long        EVENT    = 500;
 
   private static final long        SERIES   = 600;
+
+  private static final long        STORED_DATE = 602;
 
   /** The identifier the storage gives the exceptional occurrence it is asked to write. */
   private static final long        NEW_EVENT = 601;
@@ -207,6 +215,12 @@ class AgendaCalendarSharingAclTest {
     // storage takes when its row exists
     when(eventStorage.lockEvents(any())).thenReturn(true);
     attendeeService = mock(AgendaEventAttendeeService.class);
+    // As the storage answers a listing: one entry per requested event, with no
+    // attendee unless a test says otherwise
+    when(attendeeService.getEventAttendeesByEventIds(any())).thenAnswer(invocation -> invocation.<Collection<Long>> getArgument(0)
+                                                                                              .stream()
+                                                                                              .collect(Collectors.toMap(id -> id,
+                                                                                                                        id -> EventAttendeeList.EMPTY_ATTENDEE_LIST)));
     searchConnector = mock(AgendaSearchConnector.class);
     SpaceService spaceService = mock(SpaceService.class);
     @SuppressWarnings("unchecked")
@@ -583,6 +597,136 @@ class AgendaCalendarSharingAclTest {
     assertFalse(found.get(0).isMasked());
     assertEquals("Dentist", found.get(0).getSummary());
     assertFalse(found.get(0).getExcerpts().isEmpty(), "and the words that matched are not withheld either");
+  }
+
+  /**
+   * A listing reads the attendees of its events once and decides the reader's
+   * access from those rows: an invitee reads in full a private event of a
+   * calendar shared for viewing.
+   *
+   * @throws Exception when the read is refused
+   */
+  @Test
+  void aListingDecidesTheInviteeFromTheRowsReadOnce() throws Exception {
+    attendeeMayUpdate = true;
+    when(eventStorage.getEventIds(any())).thenReturn(List.of(EVENT));
+    EventAttendee invitee = new EventAttendee(1, EVENT, ALICE, EventAttendeeResponse.ACCEPTED);
+    when(attendeeService.getEventAttendeesByEventIds(List.of(EVENT))).thenReturn(Map.of(EVENT,
+                                                                                      new EventAttendeeList(List.of(invitee))));
+
+    Map<Long, EventAttendeeList> read = new HashMap<>();
+    List<Event> listed = eventService.getEvents(filter(List.of(CALENDAR)), ZoneOffset.UTC, ALICE, read);
+
+    assertFalse(listed.get(0).isMasked());
+    assertTrue(listed.get(0).getAcl().isAttendee());
+    assertTrue(listed.get(0).getAcl().isCanEdit());
+    assertFalse(listed.get(0).getAcl().isCanMove());
+    assertEquals(List.of(invitee), read.get(EVENT).getEventAttendees());
+    verify(attendeeService).getEventAttendeesByEventIds(List.of(EVENT));
+    verify(attendeeService, never()).isEventAttendee(anyLong(), anyLong());
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+  }
+
+  /**
+   * The rows read for a listing name the invitees and nobody else: a reader
+   * who is not among them keeps a private event of a calendar shared for
+   * viewing masked.
+   *
+   * @throws Exception when the read is refused
+   */
+  @Test
+  void aListingKeepsTheEventMaskedForAReaderTheRowsDoNotName() throws Exception {
+    when(eventStorage.getEventIds(any())).thenReturn(List.of(EVENT));
+    EventAttendee other = new EventAttendee(1, EVENT, CAROL, EventAttendeeResponse.ACCEPTED);
+    when(attendeeService.getEventAttendeesByEventIds(List.of(EVENT))).thenReturn(Map.of(EVENT,
+                                                                                      new EventAttendeeList(List.of(other))));
+
+    Map<Long, EventAttendeeList> read = new HashMap<>();
+    List<Event> listed = eventService.getEvents(filter(List.of(CALENDAR)), ZoneOffset.UTC, ALICE, read);
+
+    assertTrue(listed.get(0).isMasked());
+    assertNull(listed.get(0).getSummary());
+    assertFalse(listed.get(0).getAcl().isAttendee());
+    assertTrue(read.isEmpty(), "no attendee of a masked event is handed out");
+  }
+
+  /**
+   * A stored date listed without its series: the right an attendee has to
+   * update it, and the move right decided on the series, come from the rows
+   * read once; the series' rows are not handed to the caller.
+   *
+   * @throws Exception when the read is refused
+   */
+  @Test
+  void aListingDecidesTheRightsOfAStoredDateFromTheRowsReadOnce() throws Exception {
+    attendeeMayUpdate = true;
+    when(eventStorage.getEventIds(any())).thenReturn(List.of(STORED_DATE));
+    when(eventStorage.getEventById(STORED_DATE)).thenAnswer(invocation -> storedDate());
+    when(attendeeService.getEventAttendeesByEventIds(List.of(STORED_DATE, SERIES)))
+        .thenReturn(Map.of(STORED_DATE,
+                           invitation(STORED_DATE, ALICE),
+                           SERIES,
+                           invitation(SERIES, ALICE)));
+
+    Map<Long, EventAttendeeList> read = new HashMap<>();
+    List<Event> listed = eventService.getEvents(filter(List.of(CALENDAR)), ZoneOffset.UTC, ALICE, read);
+
+    assertEquals(1, listed.size());
+    assertTrue(listed.get(0).getAcl().isCanEdit());
+    assertFalse(listed.get(0).getAcl().isCanMove());
+    assertEquals(Set.of(STORED_DATE), read.keySet());
+    verify(attendeeService).getEventAttendeesByEventIds(List.of(STORED_DATE, SERIES));
+    verify(attendeeService, never()).isEventAttendee(anyLong(), anyLong());
+  }
+
+  /**
+   * A series and one of its stored dates, the reader invited to the stored
+   * date only: that date is shown to them, the other dates of the series stay
+   * masked.
+   *
+   * @throws Exception when the read is refused
+   */
+  @Test
+  void aListingDecidesAStoredDateOnItsOwnRows() throws Exception {
+    when(eventStorage.getEventIds(any())).thenReturn(List.of(SERIES, STORED_DATE));
+    when(eventStorage.getEventById(STORED_DATE)).thenAnswer(invocation -> storedDate());
+    when(eventStorage.getExceptionalOccurenceIdsByPeriod(eq(SERIES), any(), any())).thenReturn(List.of(STORED_DATE));
+    doReturn(Map.of(SERIES,
+                    invitation(SERIES, CAROL),
+                    STORED_DATE,
+                    invitation(STORED_DATE, ALICE))).when(attendeeService).getEventAttendeesByEventIds(any());
+    EventFilter twoWeeks = filter(List.of(CALENDAR));
+    twoWeeks.setEnd(ZonedDateTime.of(2026, 10, 16, 0, 0, 0, 0, ZoneOffset.UTC));
+
+    Map<Long, EventAttendeeList> read = new HashMap<>();
+    List<Event> listed = eventService.getEvents(twoWeeks, ZoneOffset.UTC, ALICE, read);
+
+    List<Event> seriesDates = listed.stream().filter(event -> event.getId() == 0).toList();
+    Event stored = listed.stream().filter(event -> event.getId() == STORED_DATE).findFirst().orElseThrow();
+    assertFalse(seriesDates.isEmpty());
+    assertTrue(seriesDates.stream().allMatch(Event::isMasked), "the series' dates stay masked");
+    assertFalse(stored.isMasked());
+    assertTrue(stored.getAcl().isAttendee());
+    assertEquals(Set.of(STORED_DATE), read.keySet());
+  }
+
+  /**
+   * One date of the series, stored on its own.
+   *
+   * @return the stored date
+   */
+  private Event storedDate() {
+    Event event = event();
+    event.setId(STORED_DATE);
+    event.setParentId(SERIES);
+    event.setStart(ZonedDateTime.of(2026, 10, 1, 14, 0, 0, 0, ZoneOffset.UTC));
+    event.setEnd(ZonedDateTime.of(2026, 10, 1, 15, 0, 0, 0, ZoneOffset.UTC));
+    event.setOccurrence(new EventOccurrence(ZonedDateTime.of(2026, 10, 1, 9, 0, 0, 0, ZoneOffset.UTC)));
+    return event;
+  }
+
+  private static EventAttendeeList invitation(long eventId, long identityId) {
+    return new EventAttendeeList(List.of(new EventAttendee(1, eventId, identityId, EventAttendeeResponse.ACCEPTED)));
   }
 
   /**

@@ -1,9 +1,14 @@
 package org.exoplatform.agenda.storage;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.apache.commons.collections.CollectionUtils;
 import org.exoplatform.agenda.dao.EventConferenceDAO;
 import org.exoplatform.agenda.dao.EventDAO;
 import org.exoplatform.agenda.entity.EventConferenceEntity;
@@ -36,6 +41,26 @@ public class AgendaEventConferenceStorage {
       return Collections.emptyList();
     }
     return eventConferenceEntities.stream().map(EntityMapper::fromEntity).collect(Collectors.toList());
+  }
+
+  /**
+   * Reads the conferences of several events, in one statement per 1,000 events.
+   *
+   * @param eventIds event identifiers
+   * @return one entry per requested event, an empty list for an event with no
+   *         conference; no statement is sent for no identifier
+   */
+  public Map<Long, List<EventConference>> getEventConferencesByEventIds(Collection<Long> eventIds) {
+    Map<Long, List<EventConference>> result = new HashMap<>();
+    if (CollectionUtils.isEmpty(eventIds)) {
+      return result;
+    }
+    eventIds.forEach(eventId -> result.put(eventId, new ArrayList<>()));
+    Utils.readBySlices(eventIds, eventConferenceDAO::getEventConferencesByEventIds)
+         .stream()
+         .map(EntityMapper::fromEntity)
+         .forEach(conference -> result.get(conference.getEventId()).add(conference));
+    return result;
   }
 
   /**
