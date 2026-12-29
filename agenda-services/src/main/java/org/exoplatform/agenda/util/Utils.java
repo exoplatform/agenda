@@ -1260,7 +1260,10 @@ public class Utils {
    *          an absent <code>TRANSP</code> default to <code>OPAQUE</code>, so
    *          saying nothing is saying "busy" (EXO-90327)
    * @param userLocale locale of the recipient, the one the labels are read in
-   * @param timeZone time zone the dates are written in
+   * @param timeZone time zone the dates are written in. One the calendar
+   *          library cannot write, as {@link ZoneOffset#UTC}, an offset or a
+   *          zone newer than its table, gives a document in UTC, at the same
+   *          moment
    * @return the iCalendar document, UTF-8 encoded
    */
   public static byte[] generateIcsFile(String eventId,
@@ -1288,6 +1291,11 @@ public class Utils {
     ZonedDateTime startDate = ZonedDateTime.parse(startDateRFC3339).withZoneSameInstant(timeZone);
     ZonedDateTime endDate = ZonedDateTime.parse(endDateRFC3339).withZoneSameInstant(timeZone);
     net.fortuna.ical4j.model.TimeZone ical4jTimezone = getICalTimeZone(timeZone);
+    if (ical4jTimezone == null || ical4jTimezone.getVTimeZone().getObservances().isEmpty()) {
+      // A zone added to Java after the library's table comes back empty, and a
+      // document that carries an empty zone is refused
+      ical4jTimezone = getICalTimeZone(ZoneId.of("UTC"));
+    }
     DateTime startDateTime = new DateTime(Date.from(startDate.toInstant()), ical4jTimezone);
     DateTime endDateTime = new DateTime(Date.from(endDate.toInstant()), ical4jTimezone);
     VEvent vEvent = new VEvent(startDateTime, endDateTime, eventSummary);
