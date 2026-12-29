@@ -1009,6 +1009,56 @@ class AgendaEventMcpToolTest {
     assertRepetitionTells(true, stored, null, null, null);
   }
 
+  /** A series whose last date was postponed on its own isn't over yet. */
+  @Test
+  void updateAgendaEventTellsOfASeriesWithAPostponedDate() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setStart(START);
+    stored.setEnd(END);
+    stored.setRecurrence(weekly(1, null));
+    stored.getRecurrence().setOverallEnd(END.plusDays(7));
+    Event postponed = buildEvent(99L, CALENDAR_ID, NEXT_START, NEXT_END, EventStatus.CONFIRMED);
+    when(agendaEventService.getExceptionalOccurrenceEvents(eq(EVENT_ID), any(), eq(USER_IDENTITY_ID))).thenReturn(List.of(postponed));
+    updateAndVerifyTold(true, "Another room", null, null, true);
+
+    postponed.setStatus(EventStatus.CANCELLED);
+    updateAndVerifyTold(false, "Another room", null, null, true);
+    postponed.setStatus(EventStatus.CONFIRMED);
+    postponed.setEnd(END.plusDays(8));
+    updateAndVerifyTold(false, "Another room", null, null, true);
+  }
+
+  /**
+   * The end stored for a number of hours is its first date's: the series is over
+   * after its last one.
+   */
+  @Test
+  void updateAgendaEventTellsOfAnHourlySeriesStillRunning() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).minusHours(3).withNano(0);
+    stored.setStart(start);
+    stored.setEnd(start.plusMinutes(30));
+    stored.setTimeZoneId(ZoneOffset.UTC);
+    stored.setRecurrence(weekly(1, null));
+    stored.getRecurrence().setFrequency(EventRecurrenceFrequency.HOURLY);
+    stored.getRecurrence().setOverallEnd(start.plusMinutes(30));
+    stored.getRecurrence().setCount(8);
+    updateAndVerifyTold(true, "Another room", null, null, true);
+    stored.getRecurrence().setCount(2);
+    updateAndVerifyTold(false, "Another room", null, null, true);
+  }
+
+  /** A repetition that begins years from now is to come, however far. */
+  @Test
+  void updateAgendaEventTellsOfARepetitionFarAhead() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setStart(START);
+    stored.setEnd(END);
+    ZonedDateTime far = NEXT_START.plusYears(6);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, rfc(far), rfc(far.plusHours(1)), "weekly", 1, null, 5, null);
+    verifySeriesUpdateTells(true);
+  }
+
   /**
    * A stored date of a series doesn't repeat: a repetition given with its new
    * title is dropped by the service, and tells nobody.
