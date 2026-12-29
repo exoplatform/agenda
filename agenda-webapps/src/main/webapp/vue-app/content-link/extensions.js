@@ -54,8 +54,13 @@ export function initAgendaApp(exoi18n) {
         document.removeEventListener('content-link-agendaEvent-drawer-open', this.openAgendaEvent);
       },
       methods: {
+        /**
+         * @param {CustomEvent} event its detail is an event's id, or
+         *          « series@date » for a date of a series
+         */
         openAgendaEvent(event) {
-          this.$root.$emit('agenda-event-details-by-id', event.detail);
+          const [eventId, occurrenceId] = String(event.detail || '').split('@');
+          this.$root.$emit('agenda-event-details-by-id', occurrenceId ? eventId : event.detail, occurrenceId);
         }
       },
       vuetify: Vue.prototype.vuetifyOptions,
