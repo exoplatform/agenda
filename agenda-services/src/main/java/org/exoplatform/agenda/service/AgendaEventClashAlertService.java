@@ -16,16 +16,24 @@
  */
 package org.exoplatform.agenda.service;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -61,10 +69,12 @@ import org.exoplatform.social.core.manager.IdentityManager;
  * user's own move, as they just saw their own calendar, or by their own
  * answer: an alert they already had on it is open again. One date of a series
  * that changed alone is read as a single meeting is, under a key that stays
- * the same once the date has a row of its own. A series itself is not read: a
- * change of all its dates, or of one date and the following ones, hands over
- * nothing. An answer to several dates is read on those with a row, where
- * agenda saves it too, not on the others.
+ * the same once the date has a row of its own. A change of a series, of all
+ * its dates or of one date and the following ones (EXO-98434), hands over no
+ * new clash: reading the calendar of each attendee on each date would hold the
+ * thread shared by every asynchronous listener. It asks EVA for the alerts
+ * still open on the series' dates, which come back one by one through the
+ * {@value #CHECK_EVENT} event, and only those pairs are read.
  */
 @Service
 public class AgendaEventClashAlertService {
@@ -72,8 +82,18 @@ public class AgendaEventClashAlertService {
   /** The event EVA's alerts listen to, with a {@code Map<String, String>} as its data. */
   public static final String       CANDIDATE_EVENT = "ai.alert.candidate";
 
+  /**
+   * The event EVA's alerts answer {@code recheck} with, once per alert: a
+   * {@code Map<String, String>} with its kind, user and item, and the fields
+   * the request carried.
+   */
+  public static final String       CHECK_EVENT     = "ai.alert.check";
+
   /** The kind of the alerts this service hands over. */
   static final String              KIND            = "MEETING_CLASH";
+
+  /** What every meeting's key starts with. */
+  private static final String      KEY_PREFIX      = "event:";
 
   private static final Log         LOG             = ExoLogger.getLogger(AgendaEventClashAlertService.class);
 
@@ -86,6 +106,9 @@ public class AgendaEventClashAlertService {
 
   /** The longest meeting read: the conflicts' window is a quarter at most. */
   private static final long        MAX_DAYS        = 92;
+
+  /** The most dates of a series computed around one meeting. */
+  private static final int         MAX_DATES       = 500;
 
   @Autowired
   private AgendaEventService            eventService;
@@ -164,9 +187,83 @@ public class AgendaEventClashAlertService {
   }
 
   /**
+   * Asks EVA for the alerts open on the dates of a series that changed, to
+   * check each of them ({@link #checkAlert}). A single meeting is not asked
+   * for, unless its recurrence changed: it was a series. A series that was a
+   * single meeting is asked for by its own key too.
+   *
+   * @param eventId the meeting that changed
+   * @param followingId the series that holds its following dates since the
+   *          change, 0 when none does
+   * @param recurrenceChanged whether its recurrence changed
+   */
+  public void seriesChanged(long eventId, long followingId, boolean recurrenceChanged) {
+    if (!recurrenceChanged) {
+      Event event = eventService.getEventById(eventId);
+      if (event == null || !isSeries(event)) {
+        return;
+      }
+    }
+    broadcast(recheck(eventId, followingId, null));
+  }
+
+  /**
+   * Checks one alert on a date of a series that changed. The clash still
+   * stands when a date of the series, or of the one that holds its following
+   * dates, overlaps the other meeting, and the user declined neither: the
+   * alert then gets the current dates and the date's current key, by which a
+   * later change finds it, and alerts no one again. It is resolved otherwise.
+   * One resolved before is open again when an answer saved for the user on the
+   * series, their own or a seat they got, leaves them accepting both.
+   *
+   * @param alert the map EVA sends: the alert's kind, user and item, and the
+   *          {@code series}, {@code following} and {@code reopen} of the request
+   */
+  public void checkAlert(Map<String, String> alert) {
+    String userName = alert.get("user");
+    String item = StringUtils.defaultString(alert.get("item"));
+    String[] keys = StringUtils.split(item, '|');
+    long seriesId = NumberUtils.toLong(alert.get("series"));
+    if (!KIND.equals(alert.get("kind")) || StringUtils.isBlank(userName) || seriesId <= 0 || keys.length != 2) {
+      return;
+    }
+    boolean firstChanged = isDateOf(keys[0], seriesId);
+    if (!firstChanged && !isDateOf(keys[1], seriesId)) {
+      return;
+    }
+    Identity identity = identityManager.getOrCreateUserIdentity(userName);
+    if (identity == null) {
+      return;
+    }
+    long identityId = Long.parseLong(identity.getId());
+    List<Event> changedSeries = readEvents(seriesId, NumberUtils.toLong(alert.get("following")));
+    String otherKey = keys[firstChanged ? 1 : 0];
+    Event other = isDateOf(otherKey, seriesId) ? dateOfKey(changedSeries, otherKey) : meetingOfKey(otherKey);
+    Event changed = canClash(other) && isStillAttended(other, identityId) ? clashingDate(changedSeries,
+                                                                                         keys[firstChanged ? 0 : 1],
+                                                                                         other,
+                                                                                         identityId)
+                                                                          : null;
+    if (changed == null) {
+      broadcast(sync(userName, item, Set.of()));
+      return;
+    }
+    boolean reopen = Boolean.parseBoolean(alert.get("reopen"))
+        && answerOf(changed, identityId) == EventAttendeeResponse.ACCEPTED
+        && answerOf(other, identityId) == EventAttendeeResponse.ACCEPTED;
+    Map<String, String> refresh = refresh(userName, clash(changed, other), reopen);
+    if (!item.equals(refresh.get("refresh"))) {
+      refresh.put("former", item);
+    }
+    broadcast(refresh);
+  }
+
+  /**
    * Hands EVA the clashes of a meeting that still stand for an attendee who
    * answered it: a decline retires them all. The attendee, who just saw
-   * their calendar, gets no new clash. A meeting over for a day is not read:
+   * their calendar, gets no new clash. An answer to a series, on all its
+   * dates or from one on, has the attendee's alerts on them checked, each with
+   * the answer its date holds. A meeting over for a day is not read:
    * EVA retires its clashes by itself, and an answer to a series is saved on
    * each of its past dates that has a row. The day leaves an all-day meeting
    * the time to end in every time zone.
@@ -176,7 +273,14 @@ public class AgendaEventClashAlertService {
    */
   public void attendeeAnswered(long eventId, long identityId) {
     Event event = eventService.getEventById(eventId);
-    if (event == null || isSeries(event)
+    if (event != null && isSeries(event)) {
+      String userName = userName(identityId);
+      if (userName != null) {
+        broadcast(recheck(eventId, 0, userName));
+      }
+      return;
+    }
+    if (event == null
         || event.getEnd() != null && event.getEnd().plusDays(1).isBefore(ZonedDateTime.now(event.getEnd().getZone()))) {
       return;
     }
@@ -187,7 +291,23 @@ public class AgendaEventClashAlertService {
   }
 
   /**
-   * Retires every clash of a deleted meeting, for each of its attendees.
+   * Checks the open alerts of an attendee who gave a series the answer it
+   * already had on the date it is reported at: the others may have changed.
+   * The same answer to a single meeting changes nothing.
+   *
+   * @param eventId the meeting answered
+   * @param identityId the identity of the attendee who answered
+   */
+  public void sameAnswerGiven(long eventId, long identityId) {
+    Event event = eventService.getEventById(eventId);
+    if (event != null && isSeries(event)) {
+      attendeeAnswered(eventId, identityId);
+    }
+  }
+
+  /**
+   * Retires every clash of a deleted meeting, for each of its attendees. The
+   * alerts on the dates of a deleted series are found by EVA.
    *
    * @param eventId the deleted meeting
    * @param formerEvent the meeting as it was before the delete, which tells the
@@ -195,6 +315,9 @@ public class AgendaEventClashAlertService {
    * @param attendees its attendees, read before the delete
    */
   public void eventDeleted(long eventId, Event formerEvent, EventAttendeeList attendees) {
+    if (formerEvent != null && isSeries(formerEvent)) {
+      broadcast(recheck(eventId, 0, null));
+    }
     if (attendees == null) {
       return;
     }
@@ -307,8 +430,186 @@ public class AgendaEventClashAlertService {
   }
 
   /**
+   * @param seriesId a series
+   * @param followingId the series that holds its following dates, 0 for none
+   * @param userName the user an answer to the series was saved for, null for a
+   *          change of it, which concerns all
+   * @return the map that asks EVA for the alerts open on the series' dates, and
+   *         for the resolved ones of that user
+   */
+  private static Map<String, String> recheck(long seriesId, long followingId, String userName) {
+    Map<String, String> recheck = new HashMap<>();
+    recheck.put("kind", KIND);
+    recheck.put("recheck", rowKey(seriesId));
+    recheck.put("series", String.valueOf(seriesId));
+    recheck.put("following", String.valueOf(followingId));
+    if (userName != null) {
+      recheck.put("user", userName);
+      recheck.put("reopen", "true");
+    }
+    return recheck;
+  }
+
+  /**
+   * @param eventIds meetings, 0 for none
+   * @return those that still exist, in the same order
+   */
+  private List<Event> readEvents(long... eventIds) {
+    return Arrays.stream(eventIds).filter(id -> id > 0).mapToObj(eventService::getEventById).filter(Objects::nonNull).toList();
+  }
+
+  /**
+   * @param key a meeting's key
+   * @return the meeting it names now, null when it is gone
+   */
+  private Event meetingOfKey(String key) {
+    String[] parts = StringUtils.split(StringUtils.removeStart(key, KEY_PREFIX), '@');
+    List<Event> events = readEvents(parts.length == 0 ? 0 : NumberUtils.toLong(parts[0]));
+    if (events.isEmpty()) {
+      return null;
+    }
+    return parts.length > 1 ? dateOfKey(events, key) : events.get(0);
+  }
+
+  /**
+   * @param seriesList series
+   * @param key the key of a date
+   * @return the date in the first of the series that still gives it, null
+   *         when none does, or when the key is a single meeting's
+   */
+  private Event dateOfKey(List<Event> seriesList, String key) {
+    if (!key.contains("@")) {
+      return null;
+    }
+    ZonedDateTime occurrenceId = Instant.ofEpochSecond(NumberUtils.toLong(StringUtils.substringAfter(key, "@")))
+                                        .atZone(ZoneOffset.UTC);
+    for (Event series : seriesList) {
+      if (isSeries(series)) {
+        Event date = eventService.getExceptionalOccurrenceEvent(series.getId(), occurrenceId);
+        if (date == null) {
+          LocalDate day = Utils.getSeriesDate(series, occurrenceId);
+          date = computedDates(series, day, day).stream()
+                                                .filter(computed -> Utils.isSameSeriesDate(series,
+                                                                                           occurrenceId,
+                                                                                           computed.getOccurrence().getId()))
+                                                .findFirst()
+                                                .orElse(null);
+        }
+        if (date != null) {
+          return date;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * @param changedSeries the series that changed, then the one that holds its
+   *          following dates
+   * @param key the key the alert has for the date
+   * @param other the other meeting of the alert
+   * @param identityId the alert's user
+   * @return the date that clashes with the other meeting now: the same one if
+   *         it still does, or else another one the change put there; null when
+   *         none does
+   */
+  private Event clashingDate(List<Event> changedSeries, String key, Event other, long identityId) {
+    Event sameDate = dateOfKey(changedSeries, key);
+    if (sameDate != null && clashes(sameDate, other, identityId)) {
+      return sameDate;
+    }
+    return changedSeries.stream()
+                        .flatMap(series -> datesOverlapping(series, other).stream())
+                        .filter(date -> clashes(date, other, identityId))
+                        .findFirst()
+                        .orElse(null);
+  }
+
+  /**
+   * @param date a date of a series that changed
+   * @param other the other meeting of an alert, which can clash and which the
+   *          user still attends
+   * @param identityId the alert's user
+   * @return true when both take the user's time at once
+   */
+  private boolean clashes(Event date, Event other, long identityId) {
+    return canClash(date) && !eventKey(date).equals(eventKey(other)) && overlaps(date, other) && isStillAttended(date, identityId);
+  }
+
+  /**
+   * @param series a series, or the single meeting it became
+   * @param other a meeting
+   * @return the dates the series puts over that meeting, each as its row holds
+   *         it when it has one
+   */
+  private List<Event> datesOverlapping(Event series, Event other) {
+    if (!isSeries(series)) {
+      return List.of(series);
+    }
+    ZoneId zone = series.getTimeZoneId() == null ? ZoneOffset.UTC : series.getTimeZoneId();
+    long days = Duration.between(series.getStart(), series.getEnd()).toDays() + 2;
+    LocalDate from = other.getStart().withZoneSameInstant(zone).toLocalDate().minusDays(days);
+    LocalDate to = other.getEnd().withZoneSameInstant(zone).toLocalDate().plusDays(1);
+    List<Event> dates = new ArrayList<>();
+    for (Event date : computedDates(series, from, to)) {
+      if (overlaps(date, other)) {
+        Event row = eventService.getExceptionalOccurrenceEvent(series.getId(), date.getOccurrence().getId());
+        dates.add(row == null ? date : row);
+      }
+    }
+    return dates;
+  }
+
+  /**
+   * @param series a series
+   * @param from the first day, in the series' time zone
+   * @param to the last day, included
+   * @return the dates the series gives in between, whether they have a row or
+   *         not; an all-day one from midnight to midnight in UTC, as its row
+   *         has it
+   */
+  private static List<Event> computedDates(Event series, LocalDate from, LocalDate to) {
+    List<Event> dates = Utils.getOccurrences(series, from, to, MAX_DATES);
+    if (series.isAllDay()) {
+      // Whole days counted from the start: the computed end of a day the clock
+      // shortens falls on the day after
+      long days = ChronoUnit.DAYS.between(series.getStart().toLocalDate(), series.getEnd().toLocalDate()) + 1;
+      dates.forEach(date -> {
+        ZonedDateTime start = date.getStart().toLocalDate().atStartOfDay(ZoneOffset.UTC);
+        date.setStart(start);
+        date.setEnd(start.plusDays(days).minusSeconds(1));
+      });
+    }
+    return dates;
+  }
+
+  /**
+   * @param event a meeting, or a date of a series
+   * @param identityId a user
+   * @return true when the user accepts it, or is left to answer it: a move
+   *         starts the answers over, and the clash is why they must answer
+   */
+  private boolean isStillAttended(Event event, long identityId) {
+    EventAttendeeResponse answer = answerOf(event, identityId);
+    return answer == EventAttendeeResponse.ACCEPTED || answer == EventAttendeeResponse.NEEDS_ACTION;
+  }
+
+  /**
+   * @param event a meeting, or a date of a series
+   * @param identityId a user
+   * @return the user's answer to it, null when they are not an attendee
+   */
+  private EventAttendeeResponse answerOf(Event event, long identityId) {
+    EventAttendeeList attendees = attendeeService.getEventAttendees(event.getId() > 0 ? event.getId() : event.getParentId());
+    ZonedDateTime occurrenceId = event.getOccurrence() == null ? null : event.getOccurrence().getId();
+    EventAttendee attendee = attendees == null ? null : attendees.getEventAttendee(identityId, occurrenceId);
+    return attendee == null ? null : attendee.getResponse();
+  }
+
+  /**
    * @param event a meeting
-   * @return true for a series, which is not read; one of its dates is
+   * @return true for a series, which is not read as a meeting; one of its
+   *         dates is
    */
   private static boolean isSeries(Event event) {
     return event.getRecurrence() != null;
@@ -378,7 +679,7 @@ public class AgendaEventClashAlertService {
     clash.put("title", StringUtils.defaultString(event.getSummary()));
     clash.put("start", event.getStart().toInstant().toString());
     clash.put("end", event.getEnd().toInstant().toString());
-    clash.put("link", eventPath(event.getId()));
+    clash.put("link", eventPath(event.getId() > 0 ? event.getId() : event.getParentId()));
     clash.put("otherTitle", StringUtils.defaultString(other.getSummary()));
     clash.put("otherStart", other.getStart().toInstant().toString());
     clash.put("otherEnd", other.getEnd().toInstant().toString());
@@ -408,11 +709,11 @@ public class AgendaEventClashAlertService {
   static String eventKey(Event event) {
     ZonedDateTime occurrenceId = event.getOccurrence() == null ? null : event.getOccurrence().getId();
     if (event.getParentId() > 0 && occurrenceId != null) {
-      return rowKey(event.getParentId()) + "@" + dateOf(event, occurrenceId).toEpochSecond();
+      return datePrefix(event.getParentId()) + dateOf(event, occurrenceId).toEpochSecond();
     } else if (event.getId() > 0) {
       return rowKey(event.getId());
     }
-    return rowKey(event.getParentId()) + "@" + event.getStart().toEpochSecond();
+    return datePrefix(event.getParentId()) + event.getStart().toEpochSecond();
   }
 
   /**
@@ -436,7 +737,25 @@ public class AgendaEventClashAlertService {
    * @return the key of that row
    */
   private static String rowKey(long eventId) {
-    return "event:" + eventId;
+    return KEY_PREFIX + eventId;
+  }
+
+  /**
+   * @param seriesId a series
+   * @return what the keys of its dates start with
+   */
+  private static String datePrefix(long seriesId) {
+    return rowKey(seriesId) + "@";
+  }
+
+  /**
+   * @param key a meeting's key
+   * @param seriesId a series
+   * @return true when it is the key of one of the series' dates, or the one it
+   *         had as a single meeting
+   */
+  private static boolean isDateOf(String key, long seriesId) {
+    return key.equals(rowKey(seriesId)) || key.startsWith(datePrefix(seriesId));
   }
 
   /**
