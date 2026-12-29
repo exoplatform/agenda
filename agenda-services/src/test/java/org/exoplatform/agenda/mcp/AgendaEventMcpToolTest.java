@@ -33,6 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -66,6 +67,7 @@ import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventAttendeeList;
+import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.model.EventConference;
 import org.exoplatform.agenda.model.EventOccurrence;
 import org.exoplatform.agenda.model.EventDateOption;
@@ -106,6 +108,8 @@ class AgendaEventMcpToolTest {
   private static final String                USERNAME         = "testuser1";
 
   private static final long                  USER_IDENTITY_ID = 5L;
+
+  private static final long                  OTHER_IDENTITY_ID = 6L;
 
   private static final long                  EVENT_ID         = 42L;
 
@@ -826,6 +830,139 @@ class AgendaEventMcpToolTest {
                                                  false,
                                                  false,
                                                  USER_IDENTITY_ID);
+  }
+
+  /**
+   * The invited people are told of a new time or place, and of nothing else: a
+   * title, a description, or a value given again as it is stored (EXO-98649).
+   */
+  @Test
+  void updateAgendaEventTellsOfANewTimeOrPlaceOnly() throws Exception {
+    assertUpdateTells(true, null, "Another room", null, null);
+    assertUpdateTells(true, null, null, rfc(START.plusHours(1)), null);
+    assertUpdateTells(true, null, null, null, rfc(END.plusHours(1)));
+    assertUpdateTells(true, "New title", null, rfc(START.minusHours(1)), null);
+
+    assertUpdateTells(false, "New title", null, null, null);
+    assertUpdateTells(false, "New title", "Room", null, null);
+    assertUpdateTells(false, null, null, rfc(START), rfc(END));
+    // The same moment, written in another zone
+    assertUpdateTells(false, null, null, rfc(START.withZoneSameInstant(ZoneOffset.ofHours(9))), null);
+  }
+
+  /** With nobody else invited, there is nobody to tell. */
+  @Test
+  void updateAgendaEventTellsNobodyWhenTheUserIsAlone() throws Exception {
+    stubStoredEventWith(attendee(USER_IDENTITY_ID));
+
+    tool.updateAgendaEvent(EVENT_ID, null, null, "Another room", null, null, null, null, null, null, null);
+
+    verify(agendaEventService).updateEventFields(eq(EVENT_ID), any(), eq(false), eq(false), eq(USER_IDENTITY_ID));
+  }
+
+  /** A new repetition is told, the stored one given again is not. */
+  @Test
+  void updateAgendaEventTellsOfANewRepetitionOnly() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setRecurrence(weekly(1, null));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+
+    stored.setRecurrence(weekly(1, null));
+    updateRepetition("weekly", 2);
+    verifySeriesUpdateTells(true);
+
+    // Every Monday and Wednesday becomes every week: other dates
+    stored.setRecurrence(weekly(1, List.of("MO", "WE")));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(true);
+
+    stored.setRecurrence(null);
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(true);
+  }
+
+  /** One cancelled date is told as cancelled, once, and to somebody only. */
+  @Test
+  void cancelSingleOccurrenceTellsItIsCancelled() throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    Event date = buildEvent(99L, CALENDAR_ID, START, END, EventStatus.CONFIRMED);
+    when(agendaEventService.saveEventExceptionalOccurrence(eq(EVENT_ID), any())).thenReturn(date);
+    List<EventAttendee> invited = List.of(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    when(agendaEventAttendeeService.getEventAttendees(99L)).thenReturn(new EventAttendeeList(invited));
+
+    tool.cancelAgendaEvent(EVENT_ID, rfc(START));
+
+    verify(agendaEventAttendeeService, times(1)).sendInvitations(eq(date),
+                                                                 eq(invited),
+                                                                 argThat(m -> m.hasModification(AgendaEventModificationType.DELETED)
+                                                                              && m.getModifierId() == USER_IDENTITY_ID));
+
+    Mockito.clearInvocations(agendaEventAttendeeService);
+    date.setStatus(EventStatus.CANCELLED);
+    tool.cancelAgendaEvent(EVENT_ID, rfc(START));
+    date.setStatus(EventStatus.CONFIRMED);
+    when(agendaEventAttendeeService.getEventAttendees(99L)).thenReturn(new EventAttendeeList(List.of(attendee(USER_IDENTITY_ID))));
+    tool.cancelAgendaEvent(EVENT_ID, rfc(START));
+
+    verify(agendaEventAttendeeService, never()).sendInvitations(any(), any(), any());
+  }
+
+  /**
+   * Asserts whether an update tells the invited people.
+   *
+   * @param told expected answer
+   * @param summary title given, or null
+   * @param location place given, or null
+   * @param start start given, or null
+   * @param end end given, or null
+   */
+  private void assertUpdateTells(boolean told, String summary, String location, String start, String end) throws Exception {
+    stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    Mockito.clearInvocations(agendaEventService);
+
+    tool.updateAgendaEvent(EVENT_ID, summary, null, location, start, end, null, null, null, null, null);
+
+    verify(agendaEventService, times(1)).updateEventFields(eq(EVENT_ID), any(), eq(false), eq(told), eq(USER_IDENTITY_ID));
+  }
+
+  /**
+   * @param attendees who is invited to the stored event
+   * @return the stored event, in the place « Room »
+   */
+  private Event stubStoredEventWith(EventAttendee... attendees) throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    Event stored = buildEvent(EVENT_ID, CALENDAR_ID, START, END, EventStatus.CONFIRMED);
+    stored.setLocation("Room");
+    when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(stored);
+    when(agendaEventAttendeeService.getEventAttendees(EVENT_ID)).thenReturn(new EventAttendeeList(List.of(attendees)));
+    return stored;
+  }
+
+  private String rfc(ZonedDateTime date) {
+    return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(date);
+  }
+
+  private EventAttendee attendee(long identityId) {
+    return new EventAttendee(0, identityId, EventAttendeeResponse.NEEDS_ACTION);
+  }
+
+  private EventRecurrence weekly(int interval, List<String> days) {
+    EventRecurrence recurrence = new EventRecurrence();
+    recurrence.setFrequency(EventRecurrenceFrequency.WEEKLY);
+    recurrence.setInterval(interval);
+    recurrence.setByDay(days);
+    return recurrence;
+  }
+
+  private void updateRepetition(String frequency, int interval) throws Exception {
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, frequency, interval, null, null, null);
+  }
+
+  private void verifySeriesUpdateTells(boolean told) throws Exception {
+    verify(agendaEventService, times(1)).updateEvent(any(), any(), any(), any(), any(), any(), eq(told), eq(USER_IDENTITY_ID));
   }
 
   @Test

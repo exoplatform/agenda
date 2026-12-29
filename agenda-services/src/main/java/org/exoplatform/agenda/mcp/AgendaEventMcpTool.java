@@ -37,6 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -467,12 +468,93 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                            IllegalAccessException,
                                                            ObjectNotFoundException {
     Event exceptionalOccurrence = agendaEventService.saveEventExceptionalOccurrence(eventId, occurrenceId);
+    boolean alreadyCancelled = exceptionalOccurrence.getStatus() == EventStatus.CANCELLED;
     agendaEventService.updateEventFields(exceptionalOccurrence.getId(),
                                          Collections.singletonMap("status",
                                                                   Collections.singletonList(EventStatus.CANCELLED.name())),
                                          false,
                                          false,
                                          userIdentityId);
+    List<EventAttendee> attendees = getExistingEventAttendees(exceptionalOccurrence.getId());
+    if (!alreadyCancelled && isAnyoneElseInvited(attendees, userIdentityId)) {
+      // Told here: a change of fields would announce a modified date, not a
+      // cancelled one
+      AgendaEventModification cancellation = new AgendaEventModification(exceptionalOccurrence.getId(),
+                                                                        exceptionalOccurrence.getCalendarId(),
+                                                                        userIdentityId);
+      cancellation.addModificationType(AgendaEventModificationType.DELETED);
+      agendaEventAttendeeService.sendInvitations(exceptionalOccurrence, attendees, cancellation);
+    }
+  }
+
+  /**
+   * Whether somebody would read a message about the event besides the person
+   * who changes it.
+   *
+   * @param attendees attendees of the event, spaces and guests included
+   * @param userIdentityId identity of the person who changes the event
+   * @return true when anyone else is invited
+   */
+  private boolean isAnyoneElseInvited(List<EventAttendee> attendees, long userIdentityId) {
+    return attendees.stream().anyMatch(attendee -> attendee.getIdentityId() != userIdentityId);
+  }
+
+  /**
+   * Whether a change concerns when or where the event takes place, the only
+   * changes the invited people are told of. A value given again as it is
+   * stored changes nothing.
+   *
+   * @param stored the event as stored
+   * @param location new place, null when not given
+   * @param start new start, null when not given
+   * @param end new end, null when not given
+   * @param recurrence new repetition, null when not given
+   * @return true when the time, the repetition or the place differs
+   */
+  private boolean isTimeOrPlaceChanged(Event stored, String location, String start, String end, EventRecurrence recurrence) {
+    return (location != null && !StringUtils.equals(location, StringUtils.defaultString(stored.getLocation())))
+        || isDateChanged(stored.getStart(), start, stored.isAllDay())
+        || isDateChanged(stored.getEnd(), end, stored.isAllDay())
+        || (recurrence != null && !isSameRecurrence(stored.getRecurrence(), recurrence));
+  }
+
+  /**
+   * @param stored the date as stored
+   * @param given the date given, null when not given
+   * @param allDay whether only the day counts
+   * @return true when the date given is another one
+   */
+  private boolean isDateChanged(ZonedDateTime stored, String given, boolean allDay) {
+    if (given == null) {
+      return false;
+    }
+    return allDay ? !given.trim().startsWith(stored.toLocalDate().toString())
+                  : !toZonedDateTime(given).toInstant().equals(stored.toInstant());
+  }
+
+  /**
+   * @param stored the repetition as stored, null for a single event
+   * @param given the repetition given
+   * @return true when both give the same dates for the same start
+   */
+  private boolean isSameRecurrence(EventRecurrence stored, EventRecurrence given) {
+    return stored != null
+        && stored.getFrequency() == given.getFrequency()
+        && Math.max(1, stored.getInterval()) == given.getInterval()
+        && stored.getCount() == given.getCount()
+        && Objects.equals(stored.getUntil(), given.getUntil())
+        // The tool gives no day of the week, of the month or the like: a stored
+        // one is lost with the new repetition, and the dates change
+        && Stream.of(stored.getByDay(),
+                     stored.getByMonthDay(),
+                     stored.getByMonth(),
+                     stored.getByYearDay(),
+                     stored.getByWeekNo(),
+                     stored.getBySetPos(),
+                     stored.getByHour(),
+                     stored.getByMinute(),
+                     stored.getBySecond())
+                 .allMatch(CollectionUtils::isEmpty);
   }
 
   /**
@@ -670,6 +752,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     }
 
     EventRecurrence recurrence = buildRecurrence(recurrenceFrequency, recurrenceInterval, recurrenceUntil, recurrenceCount);
+    // Read before the stored event is changed below
+    boolean tellInvited = isAnyoneElseInvited(attendees, userIdentityId)
+        && isTimeOrPlaceChanged(existingEvent, location, start, end, recurrence);
     if (recurrence != null) {
       // Recurrence changes require a full-event update (updateEventFields doesn't support recurrence)
       if (summary != null) {
@@ -695,7 +780,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                      agendaEventReminderService.getEventReminders(eventId, userIdentityId),
                                      null,
                                      agendaRemoteEventService.findRemoteEvent(eventId, userIdentityId),
-                                     false,
+                                     tellInvited,
                                      userIdentityId);
     } else {
       Map<String, List<String>> fieldsToUpdate = new HashMap<>();
@@ -715,7 +800,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
         fieldsToUpdate.put("end", Collections.singletonList(AgendaDateUtils.withOffset(end)));
       }
       if (!fieldsToUpdate.isEmpty()) {
-        agendaEventService.updateEventFields(eventId, fieldsToUpdate, false, false, userIdentityId);
+        agendaEventService.updateEventFields(eventId, fieldsToUpdate, false, tellInvited, userIdentityId);
       }
     }
     AgendaEventModel model = getAgendaEventById(eventId);

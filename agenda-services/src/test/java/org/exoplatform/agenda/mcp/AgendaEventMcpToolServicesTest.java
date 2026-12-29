@@ -22,12 +22,15 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -49,6 +52,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockito.AdditionalAnswers;
 
+import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventAvailability;
@@ -109,6 +113,9 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
   private AgendaSearchConnector     searchConnector;
 
+  /** The real service, watched for the messages it is asked to send. */
+  private AgendaEventAttendeeService attendeeService;
+
   /**
    * Builds the tool on the container's agenda services, as the current user
    * {@code testuser1}; the access checks and the availability report, which
@@ -136,8 +143,9 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
         + invocation.<PermanentLinkObject> getArgument(0).getObjectId());
     // The search on the stored events, its index stubbed: each test says what it finds
     searchConnector = mock(AgendaSearchConnector.class);
+    attendeeService = spy(agendaEventAttendeeService);
     AgendaEventServiceImpl searchingEventService = new AgendaEventServiceImpl(agendaCalendarService,
-                                                                              agendaEventAttendeeService,
+                                                                              attendeeService,
                                                                               agendaEventConferenceService,
                                                                               agendaEventReminderService,
                                                                               agendaRemoteEventService,
@@ -152,7 +160,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     toolUserAcl = userAcl;
     toolPortalConfig = portalConfigService;
     toolPermanentLinks = permanentLinkService;
-    tool = toolOn(searchingEventService, agendaEventAttendeeService, agendaEventConferenceService);
+    tool = toolOn(searchingEventService, attendeeService, agendaEventConferenceService);
   }
 
   private AgendaEventMcpTool toolOn(AgendaEventService eventService,
@@ -192,6 +200,37 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   @After
   public void tearDownTool() {
     ConversationState.setCurrent(null);
+  }
+
+  /**
+   * A meeting moved through the tool starts the others' answers over, so they
+   * are told of its new time; a title changed next keeps the answers and is
+   * told to nobody (EXO-98649).
+   *
+   * @throws Exception when the event can't be created, answered or updated
+   */
+  @Test
+  public void aMovedMeetingAsksForNewAnswersAndTellsTheInvitedPeople() throws Exception {
+    long invitedId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0);
+    Event event = newEventInstance(start, start.plusHours(1), false);
+    event.setRecurrence(null);
+    long eventId = createEvent(event, Long.parseLong(testuser1Identity.getId()), testuser1Identity, testuser2Identity).getId();
+    agendaEventAttendeeService.sendEventResponse(eventId, invitedId, EventAttendeeResponse.ACCEPTED);
+    restartTransaction();
+    clearInvocations(attendeeService);
+
+    tool.updateAgendaEvent(eventId, "New title", null, null, null, null, null, null, null, null, null);
+    restartTransaction();
+    assertEquals(EventAttendeeResponse.ACCEPTED, agendaEventAttendeeService.getEventResponse(eventId, null, invitedId));
+    verify(attendeeService, never()).sendInvitations(any(), any(), any());
+
+    tool.updateAgendaEvent(eventId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null);
+    restartTransaction();
+    assertEquals(EventAttendeeResponse.NEEDS_ACTION, agendaEventAttendeeService.getEventResponse(eventId, null, invitedId));
+    verify(attendeeService, times(1)).sendInvitations(any(),
+                                                      any(),
+                                                      argThat(m -> m.hasModification(AgendaEventModificationType.START_DATE_UPDATED)));
   }
 
   /**
