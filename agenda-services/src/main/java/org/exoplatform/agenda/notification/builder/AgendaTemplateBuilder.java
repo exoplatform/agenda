@@ -31,7 +31,6 @@ import org.exoplatform.services.mail.Attachment;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.spi.SpaceService;
 
-import groovy.text.GStringTemplateEngine;
 import groovy.text.Template;
 
 
@@ -59,7 +58,7 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
 
   private boolean                    isWebNotification;
 
-  private PluginKey                  key;
+  private final CompiledTemplate     compiledTemplate;
 
   /**
    * Builds the notification content of one agenda event plugin on one channel.
@@ -79,35 +78,20 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
     this.container = container;
     this.isPushNotification = pushNotification;
     this.isWebNotification = webNotification;
-    this.key = key;
+    this.compiledTemplate = new CompiledTemplate(templateProvider, key);
   }
 
   /**
-   * Compiles the Groovy template of this plugin, falling back to an empty
-   * template rather than failing the notification when it cannot be read.
+   * Gives the Groovy template of this plugin, compiled by the first call that
+   * can read it and shared by every notification this builder renders from
+   * then on. Falls back to an empty template, not kept, rather than failing the
+   * notification when it cannot be read.
    *
    * @return the compiled template, or null when even an empty one fails
    */
   @Override
   public Template getTemplateEngine() {
-    String templatePath = null;
-    try {
-      templatePath = templateProvider.getTemplateFilePathConfigs().get(key);
-      String template = TemplateUtils.loadGroovyTemplate(templatePath);
-      if (StringUtils.isBlank(template)) {
-        LOG.warn("Template not found {}", templatePath);
-        return new GStringTemplateEngine().createTemplate("");
-      }
-      return new GStringTemplateEngine().createTemplate(template);
-    } catch (Exception e) {
-      LOG.warn("Error while compiling template {}", templatePath, e);
-      try {
-        return new GStringTemplateEngine().createTemplate("");
-      } catch (Exception e1) {
-        LOG.warn("Error while creating empty template", e1);
-        return null;
-      }
-    }
+    return compiledTemplate.get();
   }
 
   /**

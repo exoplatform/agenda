@@ -1,6 +1,5 @@
 package org.exoplatform.agenda.notification.builder;
 
-import groovy.text.GStringTemplateEngine;
 import groovy.text.Template;
 import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.agenda.model.AgendaUserSettings;
@@ -15,7 +14,6 @@ import org.exoplatform.commons.api.notification.model.MessageInfo;
 import org.exoplatform.commons.api.notification.model.NotificationInfo;
 import org.exoplatform.commons.api.notification.model.PluginKey;
 import org.exoplatform.commons.api.notification.service.template.TemplateContext;
-import org.exoplatform.commons.notification.template.TemplateUtils;
 import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
@@ -44,7 +42,7 @@ public class ReplyTemplateBuilder extends AbstractTemplateBuilder {
 
   private boolean                   isPushNotification;
 
-  private PluginKey                 key;
+  private final CompiledTemplate    compiledTemplate;
 
   public ReplyTemplateBuilder(TemplateProvider templateProvider,
                               ExoContainer container,
@@ -52,29 +50,21 @@ public class ReplyTemplateBuilder extends AbstractTemplateBuilder {
                               boolean isPushNotification) {
     this.templateProvider = templateProvider;
     this.container = container;
-    this.key = key;
     this.isPushNotification = isPushNotification;
+    this.compiledTemplate = new CompiledTemplate(templateProvider, key);
   }
 
+  /**
+   * Gives the Groovy template of this plugin, compiled by the first call that
+   * can read it and shared by every notification this builder renders from
+   * then on. Falls back to an empty template, not kept, rather than failing the
+   * notification when it cannot be read.
+   *
+   * @return the compiled template, or null when even an empty one fails
+   */
   @Override
   public Template getTemplateEngine() {
-    String templatePath = null;
-    try {
-      templatePath = templateProvider.getTemplateFilePathConfigs().get(key);
-      String template = TemplateUtils.loadGroovyTemplate(templatePath);
-      if (StringUtils.isBlank(template)) {
-        throw new IllegalStateException("Template with path " + templatePath + " wasn't found");
-      }
-      return new GStringTemplateEngine().createTemplate(template);
-    } catch (Exception e) {
-      LOG.warn("Error while compiling template {}", templatePath, e);
-      try {
-        return new GStringTemplateEngine().createTemplate("");
-      } catch (Exception e1) {
-        LOG.warn("Error while creating empty template", e1);
-        return null;
-      }
-    }
+    return compiledTemplate.get();
   }
 
   @Override

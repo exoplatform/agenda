@@ -25,7 +25,6 @@ import static org.exoplatform.agenda.util.NotificationUtils.buildTemplatePartici
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
-import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 
 import org.exoplatform.agenda.model.AgendaUserSettings;
@@ -40,14 +39,12 @@ import org.exoplatform.commons.api.notification.model.MessageInfo;
 import org.exoplatform.commons.api.notification.model.NotificationInfo;
 import org.exoplatform.commons.api.notification.model.PluginKey;
 import org.exoplatform.commons.api.notification.service.template.TemplateContext;
-import org.exoplatform.commons.notification.template.TemplateUtils;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.social.core.manager.IdentityManager;
 
-import groovy.text.GStringTemplateEngine;
 import groovy.text.Template;
 
 /**
@@ -63,11 +60,11 @@ public class ParticipationConfirmedTemplateBuilder extends AbstractTemplateBuild
 
   private final ExoContainer        container;
 
-  private final PluginKey           key;
-
   private final boolean             pushNotification;
 
   private final boolean             mailNotification;
+
+  private final CompiledTemplate    compiledTemplate;
 
   private AgendaEventService        agendaEventService;
 
@@ -91,30 +88,22 @@ public class ParticipationConfirmedTemplateBuilder extends AbstractTemplateBuild
                                                boolean mailNotification) {
     this.templateProvider = templateProvider;
     this.container = container;
-    this.key = key;
     this.pushNotification = pushNotification;
     this.mailNotification = mailNotification;
+    this.compiledTemplate = new CompiledTemplate(templateProvider, key);
   }
 
+  /**
+   * Gives the Groovy template of this plugin, compiled by the first call that
+   * can read it and shared by every notification this builder renders from
+   * then on. Falls back to an empty template, not kept, rather than failing the
+   * notification when it cannot be read.
+   *
+   * @return the compiled template, or null when even an empty one fails
+   */
   @Override
   public Template getTemplateEngine() {
-    String templatePath = null;
-    try {
-      templatePath = templateProvider.getTemplateFilePathConfigs().get(key);
-      String template = TemplateUtils.loadGroovyTemplate(templatePath);
-      if (StringUtils.isBlank(template)) {
-        throw new IllegalStateException("Template with path " + templatePath + " wasn't found");
-      }
-      return new GStringTemplateEngine().createTemplate(template);
-    } catch (Exception e) {
-      LOG.warn("Error while compiling template {}", templatePath, e);
-      try {
-        return new GStringTemplateEngine().createTemplate("");
-      } catch (Exception e1) {
-        LOG.warn("Error while creating empty template", e1);
-        return null;
-      }
-    }
+    return compiledTemplate.get();
   }
 
   @Override
