@@ -139,6 +139,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     UserACL userAcl = mock(UserACL.class);
     when(userAcl.hasEditPermission(any(), any(), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     when(userAcl.hasAccessPermission(any(), any(), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    when(userAcl.hasDeletePermission(any(), any(), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     AgendaAvailabilityService availabilityService = mock(AgendaAvailabilityService.class);
     when(availabilityService.getConflicts(any(), any(), any(), anyLong())).thenReturn(new AvailabilityConflicts(Collections.emptyList(),
                                                                                                               Collections.emptyList()));
@@ -1039,6 +1040,59 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                            null,
                            null,
                            acceptLostDates);
+  }
+
+  /**
+   * A meeting cancelled by a user who may edit it is cancelled for everybody,
+   * who are told: it isn't only declined for that user (EXO-98666).
+   *
+   * @throws Exception when the event can't be created or cancelled
+   */
+  @Test
+  public void aCancelledMeetingIsCancelledForEverybody() throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0);
+    Event event = newEventInstance(start, start.plusHours(1), false);
+    event.setRecurrence(null);
+    long eventId = createEvent(event, userId, testuser1Identity, testuser2Identity).getId();
+    restartTransaction();
+    clearInvocations(attendeeService);
+
+    tool.cancelAgendaEvent(eventId, null);
+    restartTransaction();
+
+    assertNull("the meeting is still there for the others", agendaEventService.getEventById(eventId));
+    verify(attendeeService, times(1)).sendInvitations(any(),
+                                                      any(),
+                                                      argThat(m -> m.hasModification(AgendaEventModificationType.DELETED)));
+  }
+
+  /**
+   * A date of a series changed on its own, then deleted by its own id, is gone:
+   * the series doesn't show its normal date again (EXO-98666).
+   *
+   * @throws Exception when the series can't be created or changed
+   */
+  @Test
+  public void aDeletedDateOfASeriesDoesNotComeBack() throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    series.getRecurrence().setUntil(start.plusDays(21).toLocalDate());
+    long seriesId = createEvent(series, userId, testuser1Identity, testuser2Identity).getId();
+    long dateId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(14)).getId();
+    agendaEventService.updateEventFields(dateId, Map.of("location", List.of("Own room")), false, false, userId);
+    restartTransaction();
+
+    tool.deleteAgendaEvent(dateId);
+    restartTransaction();
+
+    Event date = agendaEventService.getEventOccurrence(seriesId, start.plusDays(14), ZoneOffset.UTC, userId);
+    assertTrue("the series' normal date came back", date == null || date.getStatus() == EventStatus.CANCELLED);
+    Event next = agendaEventService.getEventOccurrence(seriesId, start.plusDays(21), ZoneOffset.UTC, userId);
+    assertEquals("the next date stays", EventStatus.CONFIRMED, next.getStatus());
   }
 
   /**
