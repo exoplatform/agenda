@@ -16,6 +16,9 @@
 */
 package org.exoplatform.agenda.dao;
 
+import java.util.Collection;
+import java.util.List;
+
 import jakarta.persistence.*;
 
 import org.exoplatform.agenda.entity.RemoteEventEntity;
@@ -57,6 +60,22 @@ public class RemoteEventDAO extends GenericDAOJPAImpl<RemoteEventEntity, Long> {
       LOG.warn("More than one result is returned for remote events for event {} and user {}", eventId, identityId, e);
       return query.getResultList().get(0);
     }
+  }
+
+  /**
+   * Reads the remote events one user holds for several events in one statement.
+   *
+   * @param eventIds event identifiers, not empty
+   * @param identityId identity identifier of the user
+   * @return the rows found, by id
+   */
+  public List<RemoteEventEntity> findRemoteEventsByEventIds(Collection<Long> eventIds, long identityId) {
+    TypedQuery<RemoteEventEntity> query =
+                                        getEntityManager().createQuery("SELECT r FROM AgendaRemoteEvent r WHERE r.identityId = :identityId AND r.eventId IN (:eventIds) ORDER BY r.id",
+                                                                       RemoteEventEntity.class);
+    query.setParameter("eventIds", eventIds);
+    query.setParameter("identityId", identityId);
+    return query.getResultList();
   }
 
 }
