@@ -62,6 +62,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
   private static final String          CAPACITY_FIELD                     = "capacity";
 
+  private static final String          START_FIELD                        = "start";
+
   private static final String          CAPACITY_INVALID                   = "agenda.capacity.invalid";
 
   private static final String          CAPACITY_NOT_ALLOWED               = "agenda.capacity.notAllowed";
@@ -3094,7 +3096,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       }
     }
 
-    if (fields.containsKey("start")) {
+    if (fields.containsKey(START_FIELD)) {
       List<EventReminder> reminders = reminderService.getEventReminders(event.getId());
       reminderService.saveEventReminders(event, reminders);
     }
@@ -5169,7 +5171,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
   /** Whether a patch of these fields moves the dates of an event */
   private static boolean movesTheDates(Set<String> fieldNames) {
-    return fieldNames.contains("start") || fieldNames.contains("end") || fieldNames.contains("allDay")
+    return fieldNames.contains(START_FIELD) || fieldNames.contains("end") || fieldNames.contains("allDay")
         || fieldNames.contains("timeZoneId");
   }
 
@@ -5221,7 +5223,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
         }
         event.setTimeZoneId(ZoneId.of(fieldValue));
         break;
-      case "start":
+      case START_FIELD:
         if (StringUtils.isBlank(fieldValue)) {
           throw new AgendaException(AgendaExceptionType.EVENT_START_DATE_MANDATORY);
         }

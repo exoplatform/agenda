@@ -55,6 +55,7 @@ import org.exoplatform.agenda.model.EventSplit;
 import org.exoplatform.agenda.search.AgendaSearchConnector;
 import org.exoplatform.agenda.storage.cached.CachedAgendaEventStorage;
 import org.exoplatform.agenda.util.AgendaDateUtils;
+import org.exoplatform.commons.api.notification.service.WebNotificationService;
 
 /**
  * A recurrence that can't be computed is refused at its save, and a series
@@ -251,6 +252,30 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
     restartTransaction();
 
     assertFalse(agendaEventStorage.getExceptionalOccurenceIds(healthy.getId()).isEmpty());
+  }
+
+  @Test
+  public void testASeriesThatCantBeReadDoesNotStopTheRemindersOfItsMinute() throws Exception {
+    // The reminders of the current minute only are sent: start early in it
+    int second = ZonedDateTime.now().getSecond();
+    if (second > 40) {
+      Thread.sleep((61L - second) * 1000);
+    }
+    ZonedDateTime start = ZonedDateTime.now().withNano(0).plusMinutes(1);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.getRecurrence().setUntil(start.toLocalDate().plusDays(5));
+    series = createEvent(series, userId(), testuser2Identity);
+    Event single = newEventInstance(start, start.plusHours(1), false);
+    single.setRecurrence(null);
+    createEvent(single, userId(), testuser2Identity);
+    storeRule(series.getId(), "NOT A RULE");
+    WebNotificationService notifications = container.getComponentInstanceOfType(WebNotificationService.class);
+    notifications.resetNumberOnBadge(testuser1Identity.getRemoteId());
+
+    container.getComponentInstanceOfType(AgendaEventReminderService.class).sendReminders();
+    restartTransaction();
+
+    assertEquals(1, notifications.getNumberOnBadge(testuser1Identity.getRemoteId()));
   }
 
   private long userId() {
