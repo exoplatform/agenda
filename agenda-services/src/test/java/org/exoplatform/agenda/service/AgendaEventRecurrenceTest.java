@@ -255,13 +255,31 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
   }
 
   @Test
+  public void testTheReminderOfAStoredDateOfASeriesThatCantBeReadIsNotSent() throws Exception {
+    ZonedDateTime start = startOfAnEventRemindedNow();
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.getRecurrence().setUntil(start.toLocalDate().plusDays(5));
+    series = createEvent(series, userId(), testuser2Identity);
+    // The first date saved apart has its own row and its own reminders
+    agendaEventService.saveEventExceptionalOccurrence(series.getId(), series.getStart());
+    restartTransaction();
+    Event single = newEventInstance(start, start.plusHours(1), false);
+    single.setRecurrence(null);
+    createEvent(single, userId(), testuser2Identity);
+    storeRule(series.getId(), "NOT A RULE");
+    WebNotificationService notifications = container.getComponentInstanceOfType(WebNotificationService.class);
+    notifications.resetNumberOnBadge(testuser1Identity.getRemoteId());
+
+    container.getComponentInstanceOfType(AgendaEventReminderService.class).sendReminders();
+    restartTransaction();
+
+    // The reminder of the single event only
+    assertEquals(1, notifications.getNumberOnBadge(testuser1Identity.getRemoteId()));
+  }
+
+  @Test
   public void testASeriesThatCantBeReadDoesNotStopTheRemindersOfItsMinute() throws Exception {
-    // The reminders of the current minute only are sent: start early in it
-    int second = ZonedDateTime.now().getSecond();
-    if (second > 40) {
-      Thread.sleep((61L - second) * 1000);
-    }
-    ZonedDateTime start = ZonedDateTime.now().withNano(0).plusMinutes(1);
+    ZonedDateTime start = startOfAnEventRemindedNow();
     Event series = newEventInstance(start, start.plusHours(1), false);
     series.getRecurrence().setUntil(start.toLocalDate().plusDays(5));
     series = createEvent(series, userId(), testuser2Identity);
@@ -391,4 +409,17 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
       field.set(agendaEventService, original);
     }
   }
+
+  /**
+   * The start of an event whose reminder is due in the current minute. The
+   * reminders of that minute only are sent: the events are created early in it.
+   */
+  private ZonedDateTime startOfAnEventRemindedNow() throws InterruptedException {
+    int second = ZonedDateTime.now().getSecond();
+    if (second > 40) {
+      Thread.sleep((61L - second) * 1000);
+    }
+    return ZonedDateTime.now().withNano(0).plusMinutes(1);
+  }
+
 }

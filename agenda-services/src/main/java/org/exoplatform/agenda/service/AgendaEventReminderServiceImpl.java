@@ -341,6 +341,11 @@ public class AgendaEventReminderServiceImpl implements AgendaEventReminderServic
 
   private void sendDueReminder(EventReminder eventReminder) {
     Event event = eventStorage.getEventById(eventReminder.getEventId());
+    if (event.getParentId() > 0) {
+      // A stored date is read with its series, as a read of it: it is left out
+      // with a series that can't be read
+      eventStorage.getEventById(event.getParentId());
+    }
     Calendar calendar = ExoContainerContext.getService(AgendaCalendarService.class).getCalendarById(event.getCalendarId());
     // do not send a reminder notification of the Recurrent parent event.
     // do not send a reminder notification if the calendar is removed!
