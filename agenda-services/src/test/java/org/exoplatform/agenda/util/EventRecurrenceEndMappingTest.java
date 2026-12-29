@@ -18,7 +18,6 @@ package org.exoplatform.agenda.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -29,7 +28,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.MockedStatic;
 
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventRecurrenceType;
@@ -159,34 +157,6 @@ class EventRecurrenceEndMappingTest {
 
     assertEquals(AgendaDateUtils.toDate(recurrence.getOverallStart()), saved.getStartDate());
     assertEquals(AgendaDateUtils.toDate(recurrence.getOverallEnd()), saved.getEndDate());
-  }
-
-  /**
-   * A series above the limit without a stored start, as a cancelled one, is
-   * written again from its start, its end left open as for a series without an
-   * end, and none of its dates is computed.
-   */
-  @Test
-  void aSeriesAboveTheLimitWithoutAStoredStartComputesNoDate() {
-    Event series = series(ZoneId.of("UTC"));
-    series.setSummary("Series");
-    EventRecurrence recurrence = series.getRecurrence();
-    recurrence.setFrequency(EventRecurrenceFrequency.HOURLY);
-    recurrence.setUntil(null);
-    recurrence.setCount(200_000);
-
-    org.exoplatform.agenda.entity.EventEntity saved;
-    try (MockedStatic<EntityMapper> mapper = mockStatic(EntityMapper.class, invocation -> {
-      if ("writtenDates".equals(invocation.getMethod().getName())) {
-        throw new AssertionError("The dates of the series are computed");
-      }
-      return invocation.callRealMethod();
-    })) {
-      saved = EntityMapper.toEntity(series);
-    }
-
-    assertEquals(AgendaDateUtils.toDate(series.getStart()), saved.getStartDate());
-    assertEquals(AgendaDateUtils.toDate(series.getStart().plusYears(10)), saved.getEndDate());
   }
 
   private Event series(ZoneId zoneId) {

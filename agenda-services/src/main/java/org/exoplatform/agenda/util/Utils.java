@@ -339,7 +339,7 @@ public class Utils {
     ZonedDateTime startTime = allDay ? series.getStart().toLocalDate().atStartOfDay(timeZone) : series.getStart();
     DateTime seed = new DateTime(Date.from(startTime.toInstant()));
     seed.setTimeZone(ical4jTimezone);
-    Recur recur = computed(series, () -> getICalendarRecur(series.getRecurrence(), timeZone));
+    Recur recur = computed(series, () -> getWalkedRecur(series.getRecurrence(), timeZone));
     DateTime periodStart = new DateTime(Date.from(from.atStartOfDay(timeZone).toInstant()));
     periodStart.setTimeZone(ical4jTimezone);
     DateTime periodEnd = new DateTime(Date.from(to.atStartOfDay(timeZone).plusDays(1).minusSeconds(1).toInstant()));
@@ -459,6 +459,19 @@ public class Utils {
   }
 
   public static Recur getICalendarRecur(EventRecurrence recurrence, ZoneId zoneId) {
+    return buildRecur(recurrence, zoneId, true);
+  }
+
+  /**
+   * The rule as the dates of a series are walked between two days: without a
+   * count for a series without an end, which the library then walks from those
+   * days, not from the first date. The stored text keeps {@code COUNT=0}.
+   */
+  static Recur getWalkedRecur(EventRecurrence recurrence, ZoneId zoneId) {
+    return buildRecur(recurrence, zoneId, false);
+  }
+
+  private static Recur buildRecur(EventRecurrence recurrence, ZoneId zoneId, boolean writesZeroCount) {
     Recur.Builder recurBuilder = new Recur.Builder();
     recurBuilder.frequency(Frequency.valueOf(recurrence.getFrequency().name()));
     recurBuilder.interval(recurrence.getInterval());
@@ -472,8 +485,8 @@ public class Utils {
         .minusSeconds(1)));
       dateTime.setUtc(true);
       recurBuilder.until(dateTime);
-    } else {
-      recurBuilder.count(recurrence.getCount() > 0 ? recurrence.getCount() : 0);
+    } else if (writesZeroCount) {
+      recurBuilder.count(0);
     }
     if (recurrence.getBySecond() != null && !recurrence.getBySecond().isEmpty()) {
       NumberList list = new NumberList();

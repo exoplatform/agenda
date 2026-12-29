@@ -2637,8 +2637,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     adjustEventDatesForWrite(event);
     // A save that rewrites neither the rule nor its dates is not checked, as a
-    // patch that moves no date
-    if (!keepsTheStoredDates(storedEvent, event)) {
+    // patch that moves no date, unless it confirms a series stored without its
+    // start, a cancelled one: its dates are computed then
+    if (!keepsTheStoredDates(storedEvent, event)
+        || event.getStatus() != EventStatus.CANCELLED && storedEvent.getRecurrence().getOverallStart() == null) {
       RecurrenceRules.check(event);
     }
 
@@ -2971,10 +2973,13 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (event.getStart().isAfter(event.getEnd())) {
       throw new AgendaException(AgendaExceptionType.EVENT_START_DATE_BEFORE_END_DATE);
     }
-    // A patch that moves the dates of a series is checked; one that cancels it
-    // or changes something else is not, and keeps the dates it has when its
-    // stored rule can't be computed
-    if (movesTheDates(fields.keySet()) && event.getStatus() != EventStatus.CANCELLED) {
+    // The dates of a series that is not cancelled are computed when the patch
+    // moves one of them, or when the series has no stored start, a cancelled one
+    // confirmed again: the rule is checked then. Another patch keeps the dates
+    // the series has, its stored rule computable or not
+    if (event.getStatus() != EventStatus.CANCELLED
+        && (movesTheDates(fields.keySet())
+            || event.getRecurrence() != null && event.getRecurrence().getOverallStart() == null)) {
       RecurrenceRules.checkComputable(event);
     }
 

@@ -19,6 +19,7 @@ package org.exoplatform.agenda.service;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -413,6 +414,38 @@ public class AgendaEventRecurrenceTest extends BaseAgendaEventTest {
     Event stored = agendaEventStorage.getEventById(series.getId());
     assertEquals("saved", stored.getSummary());
     assertEquals(overallEnd, stored.getRecurrence().getOverallEnd());
+  }
+
+  @Test
+  public void testTheConfirmationOfASeriesAboveTheLimitByItsEndDateIsRefused() throws Exception {
+    Event series = createSeries(recurrence -> {
+    });
+    agendaEventService.updateEventFields(series.getId(), getFields("status", "CANCELLED"), false, false, userId());
+    restartTransaction();
+    // A cancelled series is stored without its start: its confirmation computes
+    // its dates, so its rule, here above the limit, is checked
+    storeRule(series.getId(), "FREQ=HOURLY;INTERVAL=1;UNTIL=20400101T000000Z");
+    assertNull(agendaEventStorage.getEventById(series.getId()).getRecurrence().getOverallStart());
+
+    try (MockedStatic<EntityMapper> mapper = noDateComputed()) {
+      assertTooMany(() -> agendaEventService.updateEventFields(series.getId(),
+                                                               getFields("status", "CONFIRMED"),
+                                                               false,
+                                                               false,
+                                                               userId()));
+      restartTransaction();
+      Event update = agendaEventService.getEventById(series.getId()).clone();
+      update.setStatus(EventStatus.CONFIRMED);
+      assertTooMany(() -> update(update));
+    }
+    restartTransaction();
+    assertEquals(EventStatus.CANCELLED, agendaEventStorage.getEventById(series.getId()).getStatus());
+
+    // A series under the limit is confirmed
+    storeRule(series.getId(), "FREQ=DAILY;INTERVAL=1;COUNT=5");
+    agendaEventService.updateEventFields(series.getId(), getFields("status", "CONFIRMED"), false, false, userId());
+    restartTransaction();
+    assertEquals(EventStatus.CONFIRMED, agendaEventStorage.getEventById(series.getId()).getStatus());
   }
 
   @Test

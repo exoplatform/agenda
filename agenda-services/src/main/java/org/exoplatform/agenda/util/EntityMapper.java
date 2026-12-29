@@ -374,24 +374,19 @@ public class EntityMapper {
         keepOverallDates(eventEntity, event.isAllDay(), recurrence);
         return eventEntity;
       }
-      boolean aboveTheLimit = recurrence.getCount() > RecurrenceRules.MAX_DATES;
       DateTime startDateTime = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
       Recur recur = Utils.getICalendarRecur(recurrence, eventZoneId);
       boolean neverEnds = recurrence.getUntil() == null && recurrence.getCount() <= 0;
       PeriodList list;
       try {
-        // Above the limit without a stored start, a cancelled series set again
-        // for instance, the series starts at its start and its end is left
-        // open, as for a series without an end
-        list = aboveTheLimit ? new PeriodList()
-                             : writtenDates(recurrence,
-                                            recur,
-                                            event.getSummary(),
-                                            event.isAllDay(),
-                                            start,
-                                            end,
-                                            eventZoneId,
-                                            ical4jTimezone);
+        list = writtenDates(recurrence,
+                            recur,
+                            event.getSummary(),
+                            event.isAllDay(),
+                            start,
+                            end,
+                            eventZoneId,
+                            ical4jTimezone);
       } catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException | DateTimeException e) {
         if (recurrence.getOverallStart() == null) {
           throw e;

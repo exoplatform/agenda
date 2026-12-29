@@ -19,6 +19,7 @@ package org.exoplatform.agenda.util;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -133,6 +134,26 @@ class RecurrenceRulesTest {
     assertTooMany(monthDaysOnA53rdMonday(269));
     RecurrenceRules.check(yearDaysOnA53rdMonday(273));
     assertTooMany(yearDaysOnA53rdMonday(274));
+  }
+
+  @Test
+  void testWeekDaysWithAPositionBoundThePeriodsTimesTheCandidatesTheyChooseFrom() throws AgendaException {
+    // 53 candidates a year for a week day, 5 a month and 1 a week, each kept at
+    // its position only
+    RecurrenceRules.check(weekDaysAt(EventRecurrenceFrequency.YEARLY, START.toLocalDate().plusYears(1886), "1MO"));
+    assertTooMany(weekDaysAt(EventRecurrenceFrequency.YEARLY, START.toLocalDate().plusYears(1887), "1MO"));
+    assertTooMany(weekDaysAt(EventRecurrenceFrequency.MONTHLY, START.toLocalDate().plusMonths(10_001), "6MO", "7MO"));
+    assertTooMany(weekDaysAt(EventRecurrenceFrequency.WEEKLY,
+                             START.toLocalDate().plusWeeks(14_286),
+                             "2MO",
+                             "2TU",
+                             "2WE",
+                             "2TH",
+                             "2FR",
+                             "2SA",
+                             "2SU"));
+    // An ordinary rule of that kind
+    RecurrenceRules.check(weekDaysAt(EventRecurrenceFrequency.MONTHLY, START.toLocalDate().plusYears(10), "2TU"));
   }
 
   @Test
@@ -298,6 +319,13 @@ class RecurrenceRulesTest {
       recurrence.setCount(1);
       recurrence.setByMonthDay(IntStream.rangeClosed(1, 31).mapToObj(String::valueOf).toList());
       recurrence.setByDay(Collections.nCopies(times, "MO"));
+    });
+  }
+
+  private static Event weekDaysAt(EventRecurrenceFrequency frequency, LocalDate until, String... days) {
+    return series(frequency, recurrence -> {
+      recurrence.setByDay(List.of(days));
+      recurrence.setUntil(until);
     });
   }
 

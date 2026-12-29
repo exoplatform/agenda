@@ -95,7 +95,7 @@ public final class RecurrenceRules {
   }
 
   /**
-   * The same refusal for a save that moves the dates of a series whose stored
+   * The same refusal for a save that computes the dates of a series whose stored
    * recurrence it doesn't rewrite. A count above {@link #MAX_DATES} is refused
    * before anything is computed. The other dates are counted as the save
    * computes them, up to the end of the series or over two months when it has
@@ -196,8 +196,8 @@ public final class RecurrenceRules {
   /**
    * Whether the periods of a rule build too much: by the hour or finer, more
    * than 500,000 dates; by the day or coarser, more than 100,000 candidates
-   * when it drops some of them, with positions, or with week days next to month
-   * or year days.
+   * when it drops some of them, with positions, on its dates or on its week
+   * days, or with week days next to month or year days.
    */
   private static boolean exceedsBuilt(Recur rule, double candidates, long periods) {
     return switch (rule.getFrequency()) {
@@ -209,7 +209,10 @@ public final class RecurrenceRules {
   private static boolean dropsCandidates(Recur rule) {
     boolean weekDaysFilter = !rule.getDayList().isEmpty()
         && (!rule.getMonthDayList().isEmpty() || !rule.getYearDayList().isEmpty());
-    return weekDaysFilter || !rule.getSetPosList().isEmpty();
+    // The library builds every week day listed in a period, and keeps one with
+    // a position only where it falls, or not at all
+    boolean weekDaysPosition = rule.getDayList().stream().anyMatch(day -> day.getOffset() != 0);
+    return weekDaysFilter || weekDaysPosition || !rule.getSetPosList().isEmpty();
   }
 
   /**

@@ -18,13 +18,20 @@ package org.exoplatform.agenda.util;
 
 import static org.junit.Assert.assertEquals;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 import org.junit.Test;
+
+import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
+import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventRecurrence;
 
 public class UtilsOccurrenceIdTest {
 
@@ -113,5 +120,37 @@ public class UtilsOccurrenceIdTest {
     ZoneId tokyo = ZoneId.of("Asia/Tokyo");
     ZonedDateTime id = Utils.getOccurrenceId(true, DATE.atStartOfDay(tokyo), tokyo);
     assertEquals(EXPECTED, id);
+  }
+
+  @Test
+  public void testASeriesWithoutAnEndIsWalkedFromTheDaysAsked() {
+    ZoneId zone = ZoneId.of("Europe/Paris");
+    EventRecurrence recurrence = new EventRecurrence();
+    recurrence.setFrequency(EventRecurrenceFrequency.WEEKLY);
+    recurrence.setInterval(2);
+    recurrence.setByDay(List.of("MO", "FR"));
+    // The stored text keeps a count of zero, which the library walks from the
+    // first date; without a count it walks from the days asked
+    assertEquals(0, Utils.getICalendarRecur(recurrence, zone).getCount());
+    assertEquals(-1, Utils.getWalkedRecur(recurrence, zone).getCount());
+
+    // And gives the same dates, years after the first one, a Monday
+    LocalDate first = LocalDate.of(2026, 1, 5);
+    Event series = new Event();
+    series.setTimeZoneId(zone);
+    series.setStart(first.atTime(10, 0).atZone(zone));
+    series.setEnd(series.getStart().plusHours(1));
+    series.setRecurrence(recurrence);
+    LocalDate from = LocalDate.of(2036, 1, 1);
+    LocalDate to = LocalDate.of(2036, 2, 29);
+    List<LocalDate> expected = from.datesUntil(to.plusDays(1))
+                                   .filter(day -> day.getDayOfWeek() == DayOfWeek.MONDAY || day.getDayOfWeek() == DayOfWeek.FRIDAY)
+                                   .filter(day -> ChronoUnit.WEEKS.between(first, day) % 2 == 0)
+                                   .toList();
+    assertEquals(expected, Utils.getOccurrenceIds(series, from, to).stream().map(ZonedDateTime::toLocalDate).toList());
+
+    // A count is walked as it is stored
+    recurrence.setCount(3);
+    assertEquals(3, Utils.getWalkedRecur(recurrence, zone).getCount());
   }
 }
