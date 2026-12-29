@@ -535,6 +535,63 @@ public class RestUtils {
                                            ZonedDateTime occurrenceId,
                                            ZoneId userTimeZone,
                                            List<String> expandProperties) {
+    return getEventEntity(identityManager,
+                          agendaCalendarService,
+                          agendaEventService,
+                          agendaRemoteEventService,
+                          agendaEventDatePollService,
+                          agendaEventReminderService,
+                          agendaEventConferenceService,
+                          agendaEventAttendeeService,
+                          event,
+                          occurrenceId,
+                          userTimeZone,
+                          expandProperties,
+                          Collections.emptyMap(),
+                          new HashMap<>(),
+                          new HashMap<>());
+  }
+
+  /**
+   * Builds the answer of one event of a list from what was read once for the
+   * whole list; what the maps don't hold is read for this event.
+   *
+   * @param identityManager identity manager
+   * @param agendaCalendarService calendar service
+   * @param agendaEventService event service
+   * @param agendaRemoteEventService remote event service
+   * @param agendaEventDatePollService date poll service
+   * @param agendaEventReminderService reminder service
+   * @param agendaEventConferenceService conference service
+   * @param agendaEventAttendeeService attendee service
+   * @param event event already returned to the reader
+   * @param occurrenceId date of the occurrence shown, <code>null</code> when
+   *          the event is not one
+   * @param userTimeZone time zone of the reader
+   * @param expandProperties properties to fill
+   * @param readAttendees attendees already read, keyed by event identifier
+   * @param readConferences conferences already read, keyed the same way, to
+   *          which those read here for the event are added; those of its
+   *          series, filled with <code>parentAll</code>, are read for each event
+   * @param readRemoteEvents the reader's remote events already read, keyed by
+   *          event identifier, to which the ones read here are added
+   * @return the answer, <code>null</code> for no event
+   */
+  public static EventEntity getEventEntity(IdentityManager identityManager,
+                                           AgendaCalendarService agendaCalendarService,
+                                           AgendaEventService agendaEventService,
+                                           AgendaRemoteEventService agendaRemoteEventService,
+                                           AgendaEventDatePollService agendaEventDatePollService,
+                                           AgendaEventReminderService agendaEventReminderService,
+                                           AgendaEventConferenceService agendaEventConferenceService,
+                                           AgendaEventAttendeeService agendaEventAttendeeService,
+                                           Event event,
+                                           ZonedDateTime occurrenceId,
+                                           ZoneId userTimeZone,
+                                           List<String> expandProperties,
+                                           Map<Long, EventAttendeeList> readAttendees,
+                                           Map<Long, List<EventConference>> readConferences,
+                                           Map<Long, RemoteEvent> readRemoteEvents) {
     if (event == null) {
       return null;
     } else {
@@ -561,12 +618,12 @@ public class RestUtils {
 
       long userIdentityId = RestUtils.getCurrentUserIdentityId(identityManager);
       if (expandProperties.contains("all") || expandProperties.contains("attendees")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, 0, Collections.emptyMap());
+        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, 0, readAttendees);
       } else if (expandProperties.contains("response")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, userIdentityId, Collections.emptyMap());
+        fillAttendees(identityManager, agendaEventAttendeeService, eventEntity, occurrenceId, userIdentityId, readAttendees);
       }
       if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
-        fillConferences(agendaEventConferenceService, eventEntity);
+        fillConferences(agendaEventConferenceService, eventEntity, readConferences);
       }
       if (expandProperties.contains("all") || expandProperties.contains("reminders")) {
         fillReminders(agendaEventReminderService, eventEntity, userIdentityId);
@@ -574,11 +631,11 @@ public class RestUtils {
       if (expandProperties.contains("all") || expandProperties.contains("dateOptions")) {
         fillDateOptions(agendaEventDatePollService, eventEntity, userTimeZone);
       }
-      fillRemoteEvent(agendaRemoteEventService, eventEntity, userIdentityId);
+      fillRemoteEvent(agendaRemoteEventService, eventEntity, userIdentityId, readRemoteEvents);
       boolean isComputedOccurrence = isComputedOccurrence(eventEntity);
       EventEntity parentEventEntity = eventEntity.getParent();
       if (parentEventEntity != null) {
-        fillRemoteEvent(agendaRemoteEventService, parentEventEntity, userIdentityId);
+        fillRemoteEvent(agendaRemoteEventService, parentEventEntity, userIdentityId, readRemoteEvents);
 
         if (expandProperties.contains("parentAll")) {
           if (!isComputedOccurrence) {
@@ -616,6 +673,62 @@ public class RestUtils {
                                                                    ZonedDateTime occurrenceId,
                                                                    ZoneId userTimeZone,
                                                                    List<String> expandProperties) {
+    return getEventSearchResultEntity(identityManager,
+                                      agendaCalendarService,
+                                      agendaEventService,
+                                      agendaRemoteEventService,
+                                      agendaEventDatePollService,
+                                      agendaEventReminderService,
+                                      agendaEventConferenceService,
+                                      agendaEventAttendeeService,
+                                      eventSearchResult,
+                                      occurrenceId,
+                                      userTimeZone,
+                                      expandProperties,
+                                      Collections.emptyMap(),
+                                      new HashMap<>(),
+                                      new HashMap<>());
+  }
+
+  /**
+   * Builds the answer of one search result from what was read once for the
+   * whole list; what the maps don't hold is read for this result.
+   *
+   * @param identityManager identity manager
+   * @param agendaCalendarService calendar service
+   * @param agendaEventService event service
+   * @param agendaRemoteEventService remote event service
+   * @param agendaEventDatePollService date poll service
+   * @param agendaEventReminderService reminder service
+   * @param agendaEventConferenceService conference service
+   * @param agendaEventAttendeeService attendee service
+   * @param eventSearchResult result already returned to the reader
+   * @param occurrenceId date of the occurrence shown, <code>null</code> when
+   *          the result is not one
+   * @param userTimeZone time zone of the reader
+   * @param expandProperties properties to fill
+   * @param readAttendees attendees already read, keyed by event identifier
+   * @param readConferences conferences already read, keyed the same way, to
+   *          which the ones read here are added
+   * @param readRemoteEvents the reader's remote events already read, keyed by
+   *          event identifier, to which the ones read here are added
+   * @return the answer, <code>null</code> for no result
+   */
+  public static EventSearchResultEntity getEventSearchResultEntity(IdentityManager identityManager,
+                                                                   AgendaCalendarService agendaCalendarService,
+                                                                   AgendaEventService agendaEventService,
+                                                                   AgendaRemoteEventService agendaRemoteEventService,
+                                                                   AgendaEventDatePollService agendaEventDatePollService,
+                                                                   AgendaEventReminderService agendaEventReminderService,
+                                                                   AgendaEventConferenceService agendaEventConferenceService,
+                                                                   AgendaEventAttendeeService agendaEventAttendeeService,
+                                                                   EventSearchResult eventSearchResult,
+                                                                   ZonedDateTime occurrenceId,
+                                                                   ZoneId userTimeZone,
+                                                                   List<String> expandProperties,
+                                                                   Map<Long, EventAttendeeList> readAttendees,
+                                                                   Map<Long, List<EventConference>> readConferences,
+                                                                   Map<Long, RemoteEvent> readRemoteEvents) {
     if (eventSearchResult == null) {
       return null;
     } else {
@@ -627,12 +740,12 @@ public class RestUtils {
 
       long userIdentityId = RestUtils.getCurrentUserIdentityId(identityManager);
       if (expandProperties.contains("all") || expandProperties.contains("attendees")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, 0, Collections.emptyMap());
+        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, 0, readAttendees);
       } else if (expandProperties.contains("response")) {
-        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, userIdentityId, Collections.emptyMap());
+        fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, userIdentityId, readAttendees);
       }
       if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
-        fillConferences(agendaEventConferenceService, eventSearchResultEntity);
+        fillConferences(agendaEventConferenceService, eventSearchResultEntity, readConferences);
       }
       if (expandProperties.contains("all") || expandProperties.contains("reminders")) {
         fillReminders(agendaEventReminderService, eventSearchResultEntity, userIdentityId);
@@ -640,9 +753,9 @@ public class RestUtils {
       if (expandProperties.contains("all") || expandProperties.contains("dateOptions")) {
         fillDateOptions(agendaEventDatePollService, eventSearchResultEntity, userTimeZone);
       }
-      fillRemoteEvent(agendaRemoteEventService, eventSearchResultEntity, userIdentityId);
+      fillRemoteEvent(agendaRemoteEventService, eventSearchResultEntity, userIdentityId, readRemoteEvents);
       if (eventSearchResultEntity.getParent() != null) {
-        fillRemoteEvent(agendaRemoteEventService, eventSearchResultEntity.getParent(), userIdentityId);
+        fillRemoteEvent(agendaRemoteEventService, eventSearchResultEntity.getParent(), userIdentityId, readRemoteEvents);
       }
       if (isComputedOccurrence(eventSearchResultEntity)) {
         cleanupAttachedEntitiesIds(eventSearchResultEntity);
@@ -713,7 +826,8 @@ public class RestUtils {
     long eventId = computedOccurrence ? eventEntity.getParent().getId()
                                       : eventEntity.getId();
     EventAttendeeList eventAttendeeList = readAttendees.get(eventId);
-    if (eventAttendeeList == null) {
+    boolean rowsRead = eventAttendeeList != null;
+    if (!rowsRead) {
       eventAttendeeList = agendaEventAttendeeService.getEventAttendees(eventId);
     }
     // A series read with no date shows each attendee once, with the answer
@@ -721,8 +835,18 @@ public class RestUtils {
     boolean seriesAsAWhole = occurrenceId == null && !computedOccurrence && eventEntity.getRecurrence() != null;
     try {
       if (userIdentityId > 0) {
-        EventAttendee eventAttendee = seriesAsAWhole ? agendaEventAttendeeService.getSeriesAttendee(eventId, userIdentityId)
-                                                     : eventAttendeeList.getEventAttendee(userIdentityId, occurrenceId);
+        EventAttendee eventAttendee;
+        if (!seriesAsAWhole) {
+          eventAttendee = eventAttendeeList.getEventAttendee(userIdentityId, occurrenceId);
+        } else if (rowsRead) {
+          eventAttendee = agendaEventAttendeeService.getSeriesAttendees(eventId,
+                                                                        eventAttendeeList.getEventAttendees(userIdentityId))
+                                                    .stream()
+                                                    .findFirst()
+                                                    .orElse(null);
+        } else {
+          eventAttendee = agendaEventAttendeeService.getSeriesAttendee(eventId, userIdentityId);
+        }
         if (eventAttendee == null) {
           eventEntity.setAttendees(Collections.emptyList());
         } else {
@@ -730,8 +854,14 @@ public class RestUtils {
                                                                                                  eventAttendee)));
         }
       } else {
-        List<EventAttendee> eventAttendees = seriesAsAWhole ? agendaEventAttendeeService.getSeriesAttendees(eventId)
-                                                            : eventAttendeeList.getEventAttendees(occurrenceId);
+        List<EventAttendee> eventAttendees;
+        if (!seriesAsAWhole) {
+          eventAttendees = eventAttendeeList.getEventAttendees(occurrenceId);
+        } else if (rowsRead) {
+          eventAttendees = agendaEventAttendeeService.getSeriesAttendees(eventId, eventAttendeeList.getEventAttendees());
+        } else {
+          eventAttendees = agendaEventAttendeeService.getSeriesAttendees(eventId);
+        }
         eventEntity.setAttendees(eventAttendees.stream()
                                                .map(eventAttendee -> RestEntityBuilder.fromEventAttendee(identityManager,
                                                                                                          eventAttendee))
@@ -849,22 +979,6 @@ public class RestUtils {
     } else {
       fillDateOptions(agendaEventDatePollService, eventEntity, userTimeZone);
       dateOptionsByParentEventId.put(eventId, eventEntity.getDateOptions());
-    }
-  }
-
-  public static void fillRemoteEvent(AgendaRemoteEventService agendaRemoteEventService,
-                                     EventEntity eventEntity,
-                                     long userIdentityId) {
-    if (isComputedOccurrence(eventEntity)) {
-      return;
-    }
-
-    long eventId = eventEntity.getId();
-    RemoteEvent remoteEvent = agendaRemoteEventService.findRemoteEvent(eventId, userIdentityId);
-    if (remoteEvent != null) {
-      eventEntity.setRemoteId(remoteEvent.getRemoteId());
-      eventEntity.setRemoteProviderId(remoteEvent.getRemoteProviderId());
-      eventEntity.setRemoteProviderName(remoteEvent.getRemoteProviderName());
     }
   }
 
