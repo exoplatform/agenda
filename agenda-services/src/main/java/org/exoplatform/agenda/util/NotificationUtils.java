@@ -768,8 +768,6 @@ public class NotificationUtils {
     templateContext.put(TEMPLATE_VARIABLE_WEB_EVENT_URL, notification.getValueOwnerParameter(STORED_PARAMETER_WEB_EVENT_URL));
     templateContext.put(TEMPLATE_VARIABLE_EVENT_CREATOR, notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_CREATOR));
     templateContext.put(TEMPLATE_VARIABLE_EVENT_ATTENDEES, notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_ATTENDEES));
-    templateContext.put(TEMPLATE_VARIABLE_EVENT_TIMEZONE_NAME,
-                        notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_TIMEZONE_NAME));
     templateContext.put(TEMPLATE_VARIABLE_EVENT_STATUS, notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_STATUS));
 
     String eventIdString = notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_ID);
@@ -1047,7 +1045,23 @@ public class NotificationUtils {
     templateContext.put(TEMPLATE_VARIABLE_EVENT_START_DATE, startDateFormatted);
     templateContext.put(TEMPLATE_VARIABLE_EVENT_END_DATE, endDateFormatted);
     templateContext.put(TEMPLATE_VARIABLE_EVENT_MONTH_YEAR_DATE, dateFormatted);
+    templateContext.put(TEMPLATE_VARIABLE_EVENT_TIMEZONE_NAME, getTimeZoneName(startDate));
     templateContext.put("USER", notification.getTo());
+  }
+
+  /**
+   * Names the zone a message writes its hours in. It is the zone of the date
+   * given, read for the recipient, and not the one the event is stored in: the
+   * two differ as soon as the recipient lives elsewhere, or when the event is
+   * gone and its zone with it.
+   *
+   * @param date the event's start, in the zone the message is written in
+   * @return the zone's name on that day, summer or winter, and its id
+   */
+  private static final String getTimeZoneName(ZonedDateTime date) {
+    TimeZone timeZone = TimeZone.getTimeZone(date.getZone());
+    boolean summerTime = timeZone.inDaylightTime(Date.from(date.toInstant()));
+    return timeZone.getDisplayName(summerTime, TimeZone.LONG) + ": " + date.getZone();
   }
 
   private static final void setEventReplyDetails(TemplateContext templateContext,
@@ -1075,8 +1089,7 @@ public class NotificationUtils {
     String dateFormatted = AgendaDateUtils.formatWithYearAndMonth(startDate);
     String startDateFormatted = AgendaDateUtils.formatWithHoursAndMinutes(startDate);
     String endDateFormatted = AgendaDateUtils.formatWithHoursAndMinutes(endDate);
-    templateContext.put(TEMPLATE_VARIABLE_EVENT_TIMEZONE_NAME,
-                        notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_TIMEZONE_NAME));
+    templateContext.put(TEMPLATE_VARIABLE_EVENT_TIMEZONE_NAME, getTimeZoneName(startDate));
     templateContext.put(TEMPLATE_VARIABLE_EVENT_ATTENDEES, notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_ATTENDEES));
     templateContext.put(TEMPLATE_VARIABLE_EVENT_START_DATE, startDateFormatted);
     templateContext.put(TEMPLATE_VARIABLE_EVENT_END_DATE, endDateFormatted);

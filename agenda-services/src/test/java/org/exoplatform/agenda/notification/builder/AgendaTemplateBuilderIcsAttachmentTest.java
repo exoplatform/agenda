@@ -18,12 +18,14 @@ package org.exoplatform.agenda.notification.builder;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.TimeZone;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -36,8 +38,11 @@ import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import org.exoplatform.agenda.model.AgendaConnectorAccount;
 import org.exoplatform.agenda.model.AgendaUserSettings;
 import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.notification.plugin.AgendaNotificationPlugin;
 import org.exoplatform.agenda.notification.provider.MailTemplateProvider;
+import org.exoplatform.agenda.notification.provider.MobilePushTemplateProvider;
+import org.exoplatform.agenda.notification.provider.WebTemplateProvider;
 import org.exoplatform.agenda.plugin.RemoteEventCopyPlugin;
 import org.exoplatform.agenda.service.AgendaRemoteCopyService;
 import org.exoplatform.agenda.service.BaseAgendaEventTest;
@@ -47,10 +52,17 @@ import org.exoplatform.commons.api.notification.NotificationContext;
 import org.exoplatform.commons.api.notification.model.ArgumentLiteral;
 import org.exoplatform.commons.api.notification.model.MessageInfo;
 import org.exoplatform.commons.api.notification.model.NotificationInfo;
+import org.exoplatform.commons.api.notification.model.PluginKey;
+import org.exoplatform.commons.api.notification.channel.template.TemplateProvider;
 import org.exoplatform.commons.api.notification.service.template.TemplateContext;
 import org.exoplatform.commons.notification.impl.NotificationContextImpl;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
+
+import net.fortuna.ical4j.data.CalendarBuilder;
+import net.fortuna.ical4j.model.Calendar;
+import net.fortuna.ical4j.model.Component;
+import net.fortuna.ical4j.model.component.VEvent;
 
 /**
  * The truth table of the ICS suppression is pinned on its own predicate by
@@ -242,7 +254,7 @@ public class AgendaTemplateBuilderIcsAttachmentTest extends BaseAgendaEventTest 
                                                                                spaceService,
                                                                                agendaEventAttendeeService,
                                                                                new MailTemplateProvider(container,
-                                                                                                        channelInitParams()),
+                                                                                                        channelInitParams("MAIL_CHANNEL")),
                                                                                notification,
                                                                                ZoneOffset.UTC);
 
@@ -272,16 +284,35 @@ public class AgendaTemplateBuilderIcsAttachmentTest extends BaseAgendaEventTest 
    * @throws Exception when the event or the notification cannot be built
    */
   private MessageInfo buildMailFor(String recipient) throws Exception {
-    NotificationInfo notification = createdEventNotification();
+    return buildMessage(createdEventNotification(),
+                        recipient,
+                        new MailTemplateProvider(container, channelInitParams("MAIL_CHANNEL")),
+                        NotificationUtils.EVENT_ADDED_KEY,
+                        false,
+                        false);
+  }
+
+  /**
+   * Builds the message one channel would send to one recipient.
+   *
+   * @param notification the notification to render
+   * @param recipient username the message is built for, or a guest's address
+   * @param templateProvider templates of the channel
+   * @param key plugin of the notification
+   * @param push whether the channel is the mobile push one
+   * @param web whether the channel is the in-platform one
+   * @return the message the channel would send
+   */
+  private MessageInfo buildMessage(NotificationInfo notification,
+                                   String recipient,
+                                   TemplateProvider templateProvider,
+                                   PluginKey key,
+                                   boolean push,
+                                   boolean web) {
     notification.setTo(recipient);
 
     NotificationContext ctx = NotificationContextImpl.cloneInstance().setNotificationInfo(notification);
-    MailTemplateProvider templateProvider = new MailTemplateProvider(container, channelInitParams());
-    AgendaTemplateBuilder builder = new AgendaTemplateBuilder(templateProvider,
-                                                             container,
-                                                             NotificationUtils.EVENT_ADDED_KEY,
-                                                             false,
-                                                             false);
+    AgendaTemplateBuilder builder = new AgendaTemplateBuilder(templateProvider, container, key, push, web);
     MessageInfo messageInfo = builder.makeMessage(ctx);
     // The builder swallows every failure and answers null. Left as it is, a
     // rendering failure would read as "no attachment" and pass the very
@@ -302,22 +333,69 @@ public class AgendaTemplateBuilderIcsAttachmentTest extends BaseAgendaEventTest 
    * @throws Exception when the event cannot be created
    */
   private NotificationInfo createdEventNotification() throws Exception {
+    return notificationOf(createSpaceEvent(null),
+                          NotificationUtils.AGENDA_EVENT_ADDED_NOTIFICATION_PLUGIN,
+                          AgendaEventModificationType.ADDED);
+  }
+
+  /**
+   * Creates a single space event.
+   *
+   * @param timeZone zone the event is stored in, null to keep the fixture's
+   * @return the stored event
+   * @throws Exception when it cannot be created
+   */
+  private Event createSpaceEvent(ZoneId timeZone) throws Exception {
     ZonedDateTime start = ZonedDateTime.now().withNano(0);
     Event event = newEventInstance(start, start, false);
-    Event createdEvent = createEvent(event.clone(),
-                                     Long.parseLong(testuser1Identity.getId()),
-                                     testuser1Identity,
-                                     testuser2Identity,
-                                     testuser3Identity,
-                                     spaceIdentity);
+    if (timeZone != null) {
+      event.setTimeZoneId(timeZone);
+      event.setRecurrence(null);
+    }
+    return createEvent(event.clone(),
+                       Long.parseLong(testuser1Identity.getId()),
+                       testuser1Identity,
+                       testuser2Identity,
+                       testuser3Identity,
+                       spaceIdentity);
+  }
 
+  /**
+   * The notification the platform raises about an event, built by the real
+   * plugin.
+   *
+   * @param event the event, stored or just deleted
+   * @param pluginId registered id of the notification plugin
+   * @param modificationType what happened to the event
+   * @return the notification, addressed to nobody in particular yet
+   */
+  private NotificationInfo notificationOf(Event event, String pluginId, AgendaEventModificationType modificationType) {
+    return notificationOf(event,
+                          agendaEventAttendeeService.getEventAttendees(event.getId()).getEventAttendees(),
+                          pluginId,
+                          modificationType);
+  }
+
+  /**
+   * The same, with the attendees read before the event was deleted.
+   *
+   * @param createdEvent the event, stored or just deleted
+   * @param attendees who the notification is about
+   * @param pluginId registered id of the notification plugin
+   * @param modificationType what happened to the event
+   * @return the notification, addressed to nobody in particular yet
+   */
+  private NotificationInfo notificationOf(Event createdEvent,
+                                          List<EventAttendee> attendees,
+                                          String pluginId,
+                                          AgendaEventModificationType modificationType) {
     // The registered plugin id, not an invented one: the mail rendering reads
     // the PluginConfig the test container registers under this very name, and
     // fails outright on anything else.
     InitParams initParams = new InitParams();
     ValueParam pluginKey = new ValueParam();
     pluginKey.setName("agenda.notification.plugin.key");
-    pluginKey.setValue(NotificationUtils.AGENDA_EVENT_ADDED_NOTIFICATION_PLUGIN);
+    pluginKey.setValue(pluginId);
     initParams.addParam(pluginKey);
 
     AgendaNotificationPlugin plugin = new AgendaNotificationPlugin(initParams,
@@ -326,25 +404,24 @@ public class AgendaTemplateBuilderIcsAttachmentTest extends BaseAgendaEventTest 
                                                                   spaceService);
     NotificationContext ctx = NotificationContextImpl.cloneInstance()
                                                      .append(NotificationUtils.EVENT_AGENDA, createdEvent)
-                                                     .append(NotificationUtils.EVENT_ATTENDEE,
-                                                             agendaEventAttendeeService.getEventAttendees(createdEvent.getId())
-                                                                                       .getEventAttendees())
+                                                     .append(NotificationUtils.EVENT_ATTENDEE, attendees)
                                                      .append(EVENT_TITLE, createdEvent.getSummary())
                                                      .append(NotificationUtils.EVENT_MODIFICATION_TYPE,
-                                                             AgendaEventModificationType.ADDED.name());
+                                                             modificationType.name());
     return plugin.makeNotification(ctx);
   }
 
   /**
    * The init params a notification template provider is registered with.
    *
-   * @return init params naming the mail channel
+   * @param channel id of the channel
+   * @return init params naming the channel
    */
-  private InitParams channelInitParams() {
+  private InitParams channelInitParams(String channel) {
     InitParams initParams = new InitParams();
     ValueParam channelId = new ValueParam();
     channelId.setName("channel-id");
-    channelId.setValue("MAIL_CHANNEL");
+    channelId.setValue(channel);
     initParams.addParam(channelId);
     return initParams;
   }
@@ -419,6 +496,221 @@ public class AgendaTemplateBuilderIcsAttachmentTest extends BaseAgendaEventTest 
     Assert.assertNotNull("the guest still gets a described meeting", description);
     Assert.assertFalse("and no link to a screen they cannot reach: " + description,
                        description.contains("/agenda?eventId="));
+  }
+
+  /**
+   * A meeting the assistant creates is stored in {@code ZoneOffset.UTC}, whose
+   * id, « Z », the calendar library does not know (EXO-98649). A recipient
+   * whose own zone is unknown reads the meeting in the meeting's zone: they
+   * must be told of it by mail like anyone else.
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testMeetingStoredInUtcOffsetReachesARecipientWithNoTimeZone() throws Exception {
+    Event event = createSpaceEvent(ZoneOffset.UTC);
+    assertTimeZoneUnknown();
+
+    for (String recipient : List.of("testuser3", GUEST_ADDRESS)) {
+      assertStartsAt(event, buildMessage(addedNotification(event), recipient, mailProvider(), NotificationUtils.EVENT_ADDED_KEY, false, false));
+    }
+  }
+
+  /**
+   * The same meeting, told on the site.
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testMeetingStoredInUtcOffsetIsToldOnTheSite() throws Exception {
+    assertTimeZoneUnknown();
+    Event event = createSpaceEvent(ZoneOffset.UTC);
+
+    assertStartsAt(event,
+                   buildMessage(addedNotification(event),
+                                "testuser3",
+                                new WebTemplateProvider(container, channelInitParams("WEB_CHANNEL")),
+                                NotificationUtils.EVENT_ADDED_KEY,
+                                false,
+                                true));
+  }
+
+  /**
+   * The same meeting, told on the phone.
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testMeetingStoredInUtcOffsetIsToldOnThePhone() throws Exception {
+    assertTimeZoneUnknown();
+    Event event = createSpaceEvent(ZoneOffset.UTC);
+
+    assertStartsAt(event,
+                   buildMessage(addedNotification(event),
+                                "testuser3",
+                                new MobilePushTemplateProvider(container, channelInitParams("PUSH_CHANNEL")),
+                                NotificationUtils.EVENT_ADDED_KEY,
+                                true,
+                                false));
+  }
+
+  /**
+   * The same meeting, changed.
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testChangeOfAMeetingStoredInUtcOffsetReachesAGuest() throws Exception {
+    Event event = createSpaceEvent(ZoneOffset.UTC);
+    NotificationInfo notification = notificationOf(event,
+                                                   NotificationUtils.AGENDA_EVENT_MODIFIED_NOTIFICATION_PLUGIN,
+                                                   AgendaEventModificationType.UPDATED);
+
+    assertStartsAt(event, buildMessage(notification, GUEST_ADDRESS, mailProvider(), NotificationUtils.EVENT_MODIFIED_KEY, false, false));
+  }
+
+  /**
+   * A cancelled meeting is gone when its notification is built, so its zone is
+   * no longer known and the builder reads it in {@code ZoneOffset.UTC},
+   * whatever zone it was stored in (EXO-98649).
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testCancellationReachesARecipientWithNoTimeZone() throws Exception {
+    assertTimeZoneUnknown();
+    Event event = createSpaceEvent(ZoneId.of("Europe/Paris"));
+    List<EventAttendee> attendees = agendaEventAttendeeService.getEventAttendees(event.getId()).getEventAttendees();
+    restartTransaction();
+    // Through the storage: the attendees were read in this same request
+    agendaEventStorage.deleteEventAfterRead(event.getId());
+    Assert.assertNull("the meeting must be gone for this test to prove anything",
+                      agendaEventService.getEventById(event.getId()));
+
+    for (String recipient : List.of("testuser3", GUEST_ADDRESS)) {
+      NotificationInfo notification = notificationOf(event,
+                                                     attendees,
+                                                     NotificationUtils.AGENDA_EVENT_CANCELLED_NOTIFICATION_PLUGIN,
+                                                     AgendaEventModificationType.DELETED);
+      assertStartsAt(event, buildMessage(notification, recipient, mailProvider(), NotificationUtils.EVENT_CANCELLED_KEY, false, false));
+    }
+  }
+
+  /**
+   * A recipient whose own zone is an offset, which the calendar library does
+   * not know either, is told of a meeting stored in a named zone.
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testMeetingReachesARecipientWhoseTimeZoneIsAnOffset() throws Exception {
+    long identityId = Long.parseLong(testuser3Identity.getId());
+    AgendaUserSettings settings = agendaUserSettingsService.getAgendaUserSettings(identityId);
+    String timeZoneBefore = settings.getTimeZoneId();
+    settings.setTimeZoneId("+02:00");
+    agendaUserSettingsService.saveAgendaUserSettings(identityId, settings);
+    try {
+      Event event = createSpaceEvent(ZoneId.of("Europe/Paris"));
+
+      assertStartsAt(event, buildMessage(addedNotification(event), "testuser3", mailProvider(), NotificationUtils.EVENT_ADDED_KEY, false, false));
+    } finally {
+      settings.setTimeZoneId(timeZoneBefore);
+      agendaUserSettingsService.saveAgendaUserSettings(identityId, settings);
+    }
+  }
+
+  /**
+   * The hours of the text come with the name of the zone they are written in:
+   * the recipient's, or UTC for a cancelled meeting whose recipient has no
+   * saved zone, and never the zone the meeting was stored in (EXO-98649).
+   *
+   * @throws Exception when the notification cannot be built
+   */
+  @Test
+  public void testHoursAreNamedAfterTheZoneTheyAreWrittenIn() throws Exception {
+    NotificationInfo parisMeeting = addedNotification(createSpaceEvent(ZoneId.of("Europe/Paris")));
+    NotificationInfo assistantMeeting = addedNotification(createSpaceEvent(ZoneOffset.UTC));
+
+    assertHours(parisMeeting, "2027-07-12T10:00:00+02:00", ZoneOffset.UTC, "08:00", zoneName("UTC", false) + ": Z");
+    assertHours(assistantMeeting, "2027-07-12T08:00:00Z", ZoneId.of("Europe/Paris"), "10:00", zoneName("Europe/Paris", true) + ": Europe/Paris");
+    assertHours(assistantMeeting, "2027-01-12T09:00:00Z", ZoneId.of("Europe/Paris"), "10:00", zoneName("Europe/Paris", false) + ": Europe/Paris");
+  }
+
+  /**
+   * Asserts the start and the zone's name given to the mail about the meeting
+   * and to the mail about an answer to it.
+   *
+   * @param notification notification about the meeting
+   * @param storedStart start the notification holds
+   * @param zone zone the mail is written in
+   * @param hour expected hour
+   * @param zoneName expected name beside it
+   */
+  private void assertHours(NotificationInfo notification, String storedStart, ZoneId zone, String hour, String zoneName) {
+    notification.setTo("testuser3");
+    notification.with(NotificationUtils.STORED_PARAMETER_EVENT_START_DATE, storedStart)
+                .with(NotificationUtils.STORED_PARAMETER_EVENT_END_DATE, storedStart);
+    TemplateContext meeting = NotificationUtils.buildTemplateParameters("testuser3",
+                                                                        spaceService,
+                                                                        agendaEventAttendeeService,
+                                                                        mailProvider(),
+                                                                        notification,
+                                                                        zone);
+    TemplateContext answer = NotificationUtils.buildTemplateReplyParameters(mailProvider(), notification, zone, true);
+
+    for (TemplateContext context : List.of(meeting, answer)) {
+      Assert.assertEquals(hour, context.get("startDate"));
+      Assert.assertEquals(zoneName, context.get("timeZoneName"));
+    }
+  }
+
+  /**
+   * @param id a zone's id
+   * @param summerTime whether its summer name is asked for
+   * @return the zone's name, in the language of the machine as the mail has it
+   */
+  private String zoneName(String id, boolean summerTime) {
+    return TimeZone.getTimeZone(id).getDisplayName(summerTime, TimeZone.LONG);
+  }
+
+  /**
+   * Asserts testuser3 has no saved time zone, without which the tests of an
+   * unknown zone would prove nothing.
+   */
+  private void assertTimeZoneUnknown() {
+    Assert.assertNull("the recipient's zone must be unknown",
+                      agendaUserSettingsService.getAgendaUserSettings(Long.parseLong(testuser3Identity.getId())).getTimeZoneId());
+  }
+
+  /**
+   * @param event a stored event
+   * @return the notification of its creation
+   */
+  private NotificationInfo addedNotification(Event event) {
+    return notificationOf(event, NotificationUtils.AGENDA_EVENT_ADDED_NOTIFICATION_PLUGIN, AgendaEventModificationType.ADDED);
+  }
+
+  /**
+   * @return the templates of the mail channel
+   */
+  private MailTemplateProvider mailProvider() {
+    return new MailTemplateProvider(container, channelInitParams("MAIL_CHANNEL"));
+  }
+
+  /**
+   * Asserts a message exists and that its file, read back by the calendar
+   * library, starts at the event's moment.
+   *
+   * @param event the event the message is about
+   * @param messageInfo message a channel would send
+   * @throws Exception when the file cannot be read
+   */
+  private void assertStartsAt(Event event, MessageInfo messageInfo) throws Exception {
+    Assert.assertNotNull("the recipient must be told of the meeting", messageInfo);
+    assertHasIcs(messageInfo);
+    Calendar calendar = new CalendarBuilder().build(messageInfo.getAttachment().get(0).getInputStream());
+    VEvent vevent = (VEvent) calendar.getComponent(Component.VEVENT);
+    Assert.assertEquals(event.getStart().toInstant(), vevent.getStartDate().getDate().toInstant());
   }
 
   /**

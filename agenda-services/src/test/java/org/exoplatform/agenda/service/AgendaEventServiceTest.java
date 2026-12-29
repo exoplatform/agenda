@@ -5336,6 +5336,43 @@ public class AgendaEventServiceTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A zone the calendar library does not know gives a file written in UTC, at
+   * the same moment; a zone it knows is kept (EXO-98649).
+   */
+  @Test
+  public void testIcsFileIsWrittenInUtcWhenItsZoneIsUnknownToTheLibrary() {
+    ZonedDateTime start = ZonedDateTime.of(2027, 4, 12, 10, 0, 0, 0, ZoneId.of("Europe/Paris"));
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("Z", "UTC:20270412T080000");
+    expected.put("+02:00", "UTC:20270412T080000");
+    // Known to Java, empty in the library's table, as a zone newer than it is
+    expected.put("SystemV/PST8", "UTC:20270412T080000");
+    expected.put("UTC", "UTC:20270412T080000");
+    expected.put("Europe/Paris", "Europe/Paris:20270412T100000");
+
+    expected.forEach((zone, written) -> {
+      String ics = new String(generateIcsFile("42",
+                                              spaceIdentity.getId(),
+                                              "eventSummary",
+                                              null,
+                                              AgendaDateUtils.toRFC3339Date(start),
+                                              AgendaDateUtils.toRFC3339Date(start.plusHours(1)),
+                                              null,
+                                              "unknownModifier",
+                                              "Root Root",
+                                              "location",
+                                              EVENT_LINK,
+                                              EventAvailability.DEFAULT,
+                                              Locale.ENGLISH,
+                                              ZoneId.of(zone)),
+                              StandardCharsets.UTF_8);
+      // The zone component has a DTSTART of its own, before the meeting's
+      String dtStart = icsProperty(ics.substring(ics.indexOf("BEGIN:VEVENT")), "DTSTART");
+      assertTrue("a meeting read in " + zone + " must be written as " + written + ": " + dtStart, dtStart.endsWith(written));
+    });
+  }
+
+  /**
    * PRODID must carry its value alone: the writer emits the property name
    * itself, so a value that repeats it puts PRODID:PRODID: on the wire.
    */
