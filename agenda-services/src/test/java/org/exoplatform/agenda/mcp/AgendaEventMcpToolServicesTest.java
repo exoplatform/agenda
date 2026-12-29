@@ -42,6 +42,7 @@ import org.junit.Test;
 
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventAvailability;
+import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
 import org.exoplatform.agenda.mcp.model.ScheduleConflictEventModel;
@@ -481,6 +482,34 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     Event opened = agendaEventService.getEventOccurrence(seriesId, firstDay.plusDays(1).atStartOfDay(paris), ZoneOffset.UTC, userId);
 
     assertEquals(firstDay.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant(), opened.getOccurrence().getId().toInstant());
+  }
+
+  /**
+   * On a series repeated every hour, the link of a date late in its day opens
+   * that date, also once another date of the day has a row.
+   * Mutant: the dates read bounded by a count.
+   *
+   * @throws Exception when the series can't be created or opened
+   */
+  @Test
+  public void aLateDateOfAnHourlySeriesOpensFromItsLink() throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = newEventInstance(start, start.plusMinutes(30), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.HOURLY);
+    long seriesId = createEvent(series, userId, testuser1Identity).getId();
+    ZonedDateTime date = start.plusDays(1).withHour(15);
+
+    actAs(testuser1Identity);
+    String link = list(date.minusMinutes(10), date.plusMinutes(10)).get(0).getUrl();
+
+    assertEquals(dateLink(seriesId, date), link);
+    assertEquals(date.toInstant(), openedStart(link, userId).toInstant());
+
+    agendaEventService.saveEventExceptionalOccurrence(seriesId, date.withHour(0));
+    assertEquals(date.toInstant(), openedStart(link, userId).toInstant());
+    assertEquals(date.withHour(1).toInstant(), openedStart(dateLink(seriesId, date.withHour(1)), userId).toInstant());
   }
 
   /**

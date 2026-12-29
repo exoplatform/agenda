@@ -198,10 +198,18 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (exceptionalOccurrenceEvent != null) {
       event = exceptionalOccurrenceEvent;
     } else {
-      List<Event> occurrences = Utils.getOccurrences(recurrentEvent,
-                                                     occurrenceId.toLocalDate().minusDays(1),
-                                                     occurrenceId.toLocalDate().plusDays(1),
-                                                     3);
+      List<Event> occurrences;
+      if (Utils.hasSeveralDatesADay(recurrentEvent.getRecurrence())) {
+        // The day asked bounds them, never a count: the date asked may be the
+        // last of its day
+        LocalDate day = Utils.getSeriesDate(recurrentEvent, occurrenceId);
+        occurrences = Utils.getOccurrences(recurrentEvent, day, day, 0);
+      } else {
+        occurrences = Utils.getOccurrences(recurrentEvent,
+                                           occurrenceId.toLocalDate().minusDays(1),
+                                           occurrenceId.toLocalDate().plusDays(1),
+                                           3);
+      }
       ZonedDateTime occurrenceIdUTC = occurrenceId.withZoneSameInstant(ZoneOffset.UTC);
       event = occurrences.stream()
                          .filter(occ -> occ.getOccurrence()
