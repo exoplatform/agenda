@@ -25,9 +25,13 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -37,15 +41,17 @@ import org.junit.Before;
 import org.junit.Test;
 
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
+import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
+import org.exoplatform.agenda.mcp.model.ScheduleConflictEventModel;
 import org.exoplatform.agenda.model.AvailabilityConflicts;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventConference;
 import org.exoplatform.agenda.model.RemoteEvent;
 import org.exoplatform.agenda.service.AgendaAvailabilityService;
-import org.exoplatform.agenda.service.AgendaScheduleConflictService;
+import org.exoplatform.agenda.service.AgendaScheduleConflictServiceImpl;
 import org.exoplatform.agenda.service.BaseAgendaEventTest;
 import org.exoplatform.agenda.storage.AgendaEventConferenceStorage;
 import org.exoplatform.agenda.util.AgendaDateUtils;
@@ -56,6 +62,7 @@ import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.profileproperty.ProfilePropertyService;
 
+import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.social.translation.service.TranslationService;
 
@@ -65,15 +72,20 @@ import io.meeds.social.translation.service.TranslationService;
  */
 public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
+  /** What the agenda page's address starts with, the domain included. */
+  private static final String AGENDA_PAGE = System.getProperty("gatein.email.domain.url") + "portal/classic/agenda?";
+
   private AgendaEventMcpTool tool;
 
   /**
    * Builds the tool on the container's agenda services, as the current user
    * {@code testuser1}; the access checks and the availability report, which
    * this test does not cover, are stubbed.
+   *
+   * @throws Exception when a stub can't be set
    */
   @Before
-  public void setUpTool() {
+  public void setUpTool() throws Exception {
     ConversationState.setCurrent(new ConversationState(new org.exoplatform.services.security.Identity(testuser1Identity.getRemoteId())));
     UserACL userAcl = mock(UserACL.class);
     when(userAcl.hasEditPermission(any(), any(), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
@@ -86,10 +98,14 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     PortalConfig defaultSite = mock(PortalConfig.class);
     when(defaultSite.getName()).thenReturn("dw");
     when(portalConfigService.getDefaultSite(any())).thenReturn(defaultSite);
+    // The permanent link of an event, as AgendaEventPermanentLinkPlugin builds it
+    PermanentLinkService permanentLinkService = mock(PermanentLinkService.class);
+    when(permanentLinkService.getLink(any())).thenAnswer(invocation -> "portal/classic/agenda?eventId="
+        + invocation.<PermanentLinkObject> getArgument(0).getObjectId());
     tool = new AgendaEventMcpTool(agendaCalendarService,
                                   agendaEventService,
                                   availabilityService,
-                                  mock(AgendaScheduleConflictService.class),
+                                  new AgendaScheduleConflictServiceImpl(agendaEventService, agendaEventAttendeeService),
                                   agendaEventConferenceService,
                                   agendaEventAttendeeService,
                                   agendaEventDatePollService,
@@ -98,7 +114,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                                   agendaUserSettingsService,
                                   portalConfigService,
                                   mock(ProfilePropertyService.class),
-                                  mock(PermanentLinkService.class),
+                                  permanentLinkService,
                                   mock(TranslationService.class),
                                   identityManager,
                                   spaceService,
@@ -353,6 +369,197 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
     assertEquals("https://meet.example.com/room", tool.getEventConference(eventId).getUrl());
     assertEquals("https://meet.example.com/room", tool.getAgendaEventById(eventId).getConferenceUrl());
+  }
+
+  /**
+   * A date of a series without a row of its own has no id: its link names the
+   * series and the date, and that pair opens the listed date. A date with a
+   * row, moved or not, keeps the link to its row, for somebody invited to it
+   * alone too.
+   * Mutants: the link by the event's id, which is 0; the new form for every
+   * date; the next date of the series.
+   *
+   * @throws Exception when the series can't be created, changed or listed
+   */
+  @Test
+  public void aListedDateOfASeriesHasALinkThatOpensThatDate() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    long seriesId = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity).getId();
+    List<ZonedDateTime> dates = occurrenceIds(seriesId);
+    assertEquals(3, dates.size());
+    long rowId = agendaEventService.saveEventExceptionalOccurrence(seriesId, dates.get(1)).getId();
+    Event moved = agendaEventService.saveEventExceptionalOccurrence(seriesId, dates.get(2));
+    moved.setStart(dates.get(2).plusHours(3));
+    moved.setEnd(dates.get(2).plusHours(4));
+    agendaEventService.updateEvent(moved,
+                                   List.of(new EventAttendee(0, moved.getId(), organiserId, null),
+                                           new EventAttendee(0, moved.getId(), Long.parseLong(testuser5Identity.getId()), null)),
+                                   null,
+                                   null,
+                                   null,
+                                   null,
+                                   false,
+                                   organiserId);
+
+    List<AgendaEventModel> listed = list(start.minusHours(1), start.plusDays(3));
+
+    assertEquals(3, listed.size());
+    assertEquals("a date the series computes, not a row of its own", 0, listed.get(0).getId());
+    assertEquals(dateLink(seriesId, dates.get(0)), listed.get(0).getUrl());
+    assertEquals(AGENDA_PAGE + "eventId=" + rowId, listed.get(1).getUrl());
+    assertEquals(AGENDA_PAGE + "eventId=" + moved.getId(), listed.get(2).getUrl());
+    assertEquals(dates.get(0).toInstant(), openedStart(listed.get(0).getUrl(), organiserId).toInstant());
+
+    actAs(testuser5Identity);
+    List<AgendaEventModel> listedToAGuest = list(start.minusHours(1), start.plusDays(3));
+
+    assertEquals(1, listedToAGuest.size());
+    assertEquals(AGENDA_PAGE + "eventId=" + moved.getId(), listedToAGuest.get(0).getUrl());
+  }
+
+  /**
+   * An all-day series created west of UTC: each date's link names its own day,
+   * not the day before or after.
+   * Mutant: the date read in the series' zone.
+   *
+   * @throws Exception when the series can't be created or listed
+   */
+  @Test
+  public void anAllDayDateCreatedInNewYorkHasALinkToItsOwnDay() throws Exception {
+    ZoneId newYork = ZoneId.of("America/New_York");
+    LocalDate firstDay = LocalDate.now(newYork).plusDays(40);
+    ZonedDateTime start = firstDay.atStartOfDay(newYork);
+    long seriesId = createSeries(start, start, true, newYork, testuser1Identity).getId();
+
+    List<AgendaEventModel> listed = list(start.minusDays(1), start.plusDays(4));
+
+    assertEquals(3, listed.size());
+    for (int i = 0; i < 3; i++) {
+      String link = listed.get(i).getUrl();
+      LocalDate day = firstDay.plusDays(i);
+      assertEquals(dateLink(seriesId, day.atStartOfDay(ZoneOffset.UTC)), link);
+      assertEquals(day, openedStart(link, Long.parseLong(testuser1Identity.getId())).toLocalDate());
+    }
+  }
+
+  /**
+   * A single event and a series read as a whole keep the link by their id.
+   *
+   * @throws Exception when an event can't be created or read
+   */
+  @Test
+  public void aSingleEventAndAWholeSeriesKeepTheLinkByTheirId() throws Exception {
+    ZonedDateTime start = getDate().withZoneSameInstant(ZoneOffset.UTC).plusDays(3);
+    long seriesId = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC).getId();
+    Event single = newEventInstance(start, start.plusHours(1), false);
+    single.setRecurrence(null);
+    long singleId = createEvent(single, Long.parseLong(testuser1Identity.getId())).getId();
+
+    assertEquals(AGENDA_PAGE + "eventId=" + seriesId, tool.getAgendaEventById(seriesId).getUrl());
+    assertEquals(AGENDA_PAGE + "eventId=" + singleId, tool.getAgendaEventById(singleId).getUrl());
+  }
+
+  /**
+   * In a clash, a date of a series without a row of its own is linked by its
+   * date: the series' own link opens its next date, another one here.
+   * Mutant: the link of the series.
+   *
+   * @throws Exception when an event can't be created or answered
+   */
+  @Test
+  public void aClashingDateOfASeriesHasALinkThatOpensThatDate() throws Exception {
+    long userId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    long seriesId = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser2Identity).getId();
+    agendaEventAttendeeService.sendEventResponse(seriesId, userId, EventAttendeeResponse.ACCEPTED);
+    ZonedDateTime date = occurrenceIds(seriesId).get(1);
+    Event single = newEventInstance(date.plusMinutes(30), date.plusMinutes(90), false);
+    single.setRecurrence(null);
+    single.setAvailability(EventAvailability.BUSY);
+    long singleId = createEvent(single, Long.parseLong(testuser1Identity.getId()), testuser2Identity).getId();
+    agendaEventAttendeeService.sendEventResponse(singleId, userId, EventAttendeeResponse.ACCEPTED);
+
+    actAs(testuser2Identity);
+    Map<Long, String> links = tool.getScheduleConflicts(format(date.minusHours(1)), format(date.plusHours(3)))
+                                  .getConflicts()
+                                  .stream()
+                                  .flatMap(conflict -> conflict.getEvents().stream())
+                                  .collect(Collectors.toMap(ScheduleConflictEventModel::getEventId, ScheduleConflictEventModel::getUrl));
+
+    assertEquals(Map.of(seriesId, dateLink(seriesId, date), singleId, AGENDA_PAGE + "eventId=" + singleId), links);
+  }
+
+  /**
+   * Creates a busy series of three daily dates.
+   *
+   * @param start the start of its first date
+   * @param end the end of its first date
+   * @param allDay whether it lasts all day
+   * @param zone its time zone
+   * @param attendees who is invited
+   * @return the created series
+   * @throws Exception when it can't be created
+   */
+  private Event createSeries(ZonedDateTime start,
+                             ZonedDateTime end,
+                             boolean allDay,
+                             ZoneId zone,
+                             Identity... attendees) throws Exception {
+    Event series = newEventInstance(start, end, allDay);
+    series.setTimeZoneId(zone);
+    series.setAvailability(EventAvailability.BUSY);
+    return createEvent(series, Long.parseLong(testuser1Identity.getId()), attendees);
+  }
+
+  /**
+   * @param from the start of the window
+   * @param to its end
+   * @return what the tool lists there for the current user, by start
+   * @throws Exception when it can't be listed
+   */
+  private List<AgendaEventModel> list(ZonedDateTime from, ZonedDateTime to) throws Exception {
+    return tool.getAgendaEvents(format(from), format(to), null, null)
+               .getEvents()
+               .stream()
+               .sorted(Comparator.comparing(AgendaEventModel::getStart))
+               .toList();
+  }
+
+  /**
+   * @param date a moment
+   * @return it as the assistant gives it
+   */
+  private static String format(ZonedDateTime date) {
+    return date.withZoneSameInstant(ZoneOffset.UTC).format(AgendaDateUtils.RFC_3339_FORMATTER);
+  }
+
+  /**
+   * @param seriesId a series
+   * @param date one of its dates
+   * @return the whole address that opens that date
+   */
+  private static String dateLink(long seriesId, ZonedDateTime date) {
+    return AGENDA_PAGE + "parentId=" + seriesId + "&occurrenceId="
+        + DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").format(date.withZoneSameInstant(ZoneOffset.UTC));
+  }
+
+  /**
+   * Opens a date from its link, as the agenda page does.
+   *
+   * @param link the address of a date of a series
+   * @param userId the identity of who opens it
+   * @return the start of the date that opens
+   * @throws Exception when it can't be opened
+   */
+  private ZonedDateTime openedStart(String link, long userId) throws Exception {
+    String[] parameters = link.substring(AGENDA_PAGE.length()).split("&");
+    long seriesId = Long.parseLong(parameters[0].substring("parentId=".length()));
+    ZonedDateTime date = AgendaDateUtils.parseRFC3339ToZonedDateTime(parameters[1].substring("occurrenceId=".length()),
+                                                                     ZoneOffset.UTC);
+    Event opened = agendaEventService.getEventOccurrence(seriesId, date, ZoneOffset.UTC, userId);
+    assertNotNull("the date opens", opened);
+    return opened.getStart();
   }
 
   /**

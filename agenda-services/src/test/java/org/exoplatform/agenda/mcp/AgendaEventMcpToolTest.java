@@ -85,6 +85,7 @@ import org.exoplatform.agenda.service.AgendaScheduleConflictServiceImpl;
 import org.exoplatform.agenda.service.AgendaUserSettingsService;
 import org.exoplatform.agenda.storage.AgendaEventConferenceStorage;
 import org.exoplatform.agenda.util.ConferenceLinkSchemeTest;
+import org.exoplatform.agenda.util.NotificationUtils;
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.portal.config.UserACL;
@@ -93,6 +94,7 @@ import org.exoplatform.services.listener.ListenerService;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.profileproperty.ProfilePropertyService;
+import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.mcp.server.util.McpToolUtils;
 import io.meeds.social.translation.service.TranslationService;
@@ -1974,14 +1976,35 @@ class AgendaEventMcpToolTest {
     Event other = buildEvent(602L, CALENDAR_ID, at(10), at(12), EventStatus.CONFIRMED);
     when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(List.of(occurrence, other));
 
-    ScheduleConflictEventModel reported = tool.getScheduleConflicts(WINDOW_START_TEXT, WINDOW_END_TEXT)
-                                              .getConflicts()
-                                              .get(0)
-                                              .getEvents()
-                                              .get(0);
+    ScheduleConflictEventModel reported;
+    try (MockedStatic<NotificationUtils> notificationUtils = Mockito.mockStatic(NotificationUtils.class)) {
+      notificationUtils.when(() -> NotificationUtils.getEventURL(occurrence, at(9))).thenReturn("link-of-the-date");
+      reported = tool.getScheduleConflicts(WINDOW_START_TEXT, WINDOW_END_TEXT).getConflicts().get(0).getEvents().get(0);
+    }
 
     assertEquals(900L, reported.getEventId());
     assertNotNull(reported.getOccurrenceId());
+    assertEquals("link-of-the-date", reported.getUrl());
+  }
+
+  /**
+   * A date of a series that doesn't say which date it is is linked by its
+   * series, never by the id 0, which opens nothing.
+   * Mutant: the link by the date's own id.
+   */
+  @Test
+  void aDateOfASeriesWithoutItsDateIsLinkedByItsSeries() throws Exception {
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    Event undated = buildEvent(0L, CALENDAR_ID, at(9), at(11), EventStatus.CONFIRMED);
+    undated.setParentId(900L);
+    Event other = buildEvent(602L, CALENDAR_ID, at(10), at(12), EventStatus.CONFIRMED);
+    when(agendaEventService.getEvents(any(), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(List.of(undated, other));
+    when(permanentLinkService.getLink(any())).thenAnswer(invocation -> "/link-of-"
+        + invocation.<PermanentLinkObject> getArgument(0).getObjectId());
+
+    String url = tool.getScheduleConflicts(WINDOW_START_TEXT, WINDOW_END_TEXT).getConflicts().get(0).getEvents().get(0).getUrl();
+
+    assertTrue(url.endsWith("link-of-900"), url);
   }
 
   private ZonedDateTime at(int hour) {
