@@ -57,6 +57,7 @@ export function initAgendaApp(exoi18n) {
         /**
          * @param {CustomEvent} event its detail is an event's id, or
          *          « series@date » for a date of a series
+         * @returns {void}
          */
         openAgendaEvent(event) {
           const [eventId, occurrenceId] = String(event.detail || '').split('@');
