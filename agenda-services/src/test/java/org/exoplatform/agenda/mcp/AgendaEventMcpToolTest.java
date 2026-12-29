@@ -2002,9 +2002,15 @@ class AgendaEventMcpToolTest {
     when(permanentLinkService.getLink(any())).thenAnswer(invocation -> "/link-of-"
         + invocation.<PermanentLinkObject> getArgument(0).getObjectId());
 
-    String url = tool.getScheduleConflicts(WINDOW_START_TEXT, WINDOW_END_TEXT).getConflicts().get(0).getEvents().get(0).getUrl();
+    ScheduleConflictEventModel reported = tool.getScheduleConflicts(WINDOW_START_TEXT, WINDOW_END_TEXT)
+                                              .getConflicts()
+                                              .get(0)
+                                              .getEvents()
+                                              .get(0);
 
-    assertTrue(url.endsWith("link-of-900"), url);
+    assertEquals(900L, reported.getEventId());
+    assertNull(reported.getOccurrenceId());
+    assertTrue(reported.getUrl().endsWith("link-of-900"), reported.getUrl());
   }
 
   private ZonedDateTime at(int hour) {

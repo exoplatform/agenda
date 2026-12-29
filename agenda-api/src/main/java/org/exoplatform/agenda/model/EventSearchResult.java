@@ -16,8 +16,8 @@ public class EventSearchResult extends Event {
 
   /**
    * The date of a series whose start and end this result shows, null for a
-   * single event or a series without any date. The result's own id stays the
-   * series'.
+   * single event, a series without any date or one whose dates read all have a
+   * row of their own. The result's own id stays the series'.
    */
   private Event        shownDate;
 

@@ -1926,7 +1926,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * A materialised occurrence of a recurring series carries no id of its own,
    * so the id published here is the series', and the occurrence is identified
    * by its date. That pair is exactly what the write tools that act on a single
-   * occurrence expect. The link opens that date.
+   * occurrence expect. The link opens that date. An occurrence with a row of its
+   * own is named by that row's id alone, as the other tools list it: the write
+   * tools read an occurrence date as one of the series they are given.
    *
    * @param conflictEvent one event of a clash, with the caller's answer to it
    * @return the model handed to the caller
@@ -1934,14 +1936,13 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   @SneakyThrows
   private ScheduleConflictEventModel toScheduleConflictEventModel(ScheduleConflictEvent conflictEvent) {
     Event event = conflictEvent.getEvent();
-    long eventId = isComputedOccurrence(event) ? event.getParentId() : event.getId();
-    return new ScheduleConflictEventModel(eventId,
-                                          event.getOccurrence() == null
-                                              || event.getOccurrence().getId() == null ?
-                                                                                       null :
-                                                                                       formatDate(Date.from(event.getOccurrence()
-                                                                                                                 .getId()
-                                                                                                                 .toInstant())),
+    boolean computed = isComputedOccurrence(event);
+    return new ScheduleConflictEventModel(computed ? event.getParentId() : event.getId(),
+                                          computed && event.getOccurrence() != null && event.getOccurrence().getId() != null ?
+                                                                                                                             formatDate(Date.from(event.getOccurrence()
+                                                                                                                                                       .getId()
+                                                                                                                                                       .toInstant())) :
+                                                                                                                             null,
                                           event.getSummary(),
                                           formatDate(Date.from(event.getStart().toInstant())),
                                           formatDate(Date.from(event.getEnd().toInstant())),

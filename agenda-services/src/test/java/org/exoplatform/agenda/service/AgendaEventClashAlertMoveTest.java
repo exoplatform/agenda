@@ -330,7 +330,9 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     assertEquals(day.plusHours(4).toInstant(), occurrenceId.toInstant());
     assertEquals(saved.getId(), agendaEventService.getEventOccurrence(series.getId(), occurrenceId, ZoneOffset.UTC, attendeeId).getId());
 
+    restartTransaction();
     agendaEventStorage.deleteEventById(saved.getId());
+    restartTransaction();
     Event computed = agendaEventService.getEventOccurrence(series.getId(), occurrenceId, ZoneOffset.UTC, attendeeId);
     assertEquals(0, computed.getId());
     assertEquals(day.plusHours(4).toInstant(), computed.getStart().toInstant());

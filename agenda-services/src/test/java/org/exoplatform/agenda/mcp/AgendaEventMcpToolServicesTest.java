@@ -464,6 +464,26 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
+   * An all-day date written as its local midnight east of UTC, the day before
+   * in UTC, opens its own day, as the calls that act on it read it.
+   * Mutant: the UTC day compared alone.
+   *
+   * @throws Exception when the series can't be created or opened
+   */
+  @Test
+  public void anAllDayDateWrittenAsItsLocalMidnightOpensItsOwnDay() throws Exception {
+    ZoneId paris = ZoneId.of("Europe/Paris");
+    LocalDate firstDay = LocalDate.now(paris).plusDays(40);
+    ZonedDateTime start = firstDay.atStartOfDay(paris);
+    long userId = Long.parseLong(testuser1Identity.getId());
+    long seriesId = createSeries(start, start, true, paris, testuser1Identity).getId();
+
+    Event opened = agendaEventService.getEventOccurrence(seriesId, firstDay.plusDays(1).atStartOfDay(paris), ZoneOffset.UTC, userId);
+
+    assertEquals(firstDay.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant(), opened.getOccurrence().getId().toInstant());
+  }
+
+  /**
    * A single event and a series read as a whole keep the link by their id.
    *
    * @throws Exception when an event can't be created or read
@@ -482,8 +502,10 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
   /**
    * In a clash, a date of a series without a row of its own is linked by its
-   * date: the series' own link opens its next date, another one here.
-   * Mutant: the link of the series.
+   * date: the series' own link opens its next date, another one here. Once it
+   * has a row, its id alone names it, and declining it leaves the series
+   * accepted.
+   * Mutants: the link of the series; the row's date still given beside its id.
    *
    * @throws Exception when an event can't be created or answered
    */
@@ -501,13 +523,38 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     agendaEventAttendeeService.sendEventResponse(singleId, userId, EventAttendeeResponse.ACCEPTED);
 
     actAs(testuser2Identity);
-    Map<Long, String> links = tool.getScheduleConflicts(format(date.minusHours(1)), format(date.plusHours(3)))
-                                  .getConflicts()
-                                  .stream()
-                                  .flatMap(conflict -> conflict.getEvents().stream())
-                                  .collect(Collectors.toMap(ScheduleConflictEventModel::getEventId, ScheduleConflictEventModel::getUrl));
+    assertEquals(Map.of(seriesId, dateLink(seriesId, date), singleId, AGENDA_PAGE + "eventId=" + singleId), clashLinks(date));
 
-    assertEquals(Map.of(seriesId, dateLink(seriesId, date), singleId, AGENDA_PAGE + "eventId=" + singleId), links);
+    long rowId = agendaEventService.saveEventExceptionalOccurrence(seriesId, date).getId();
+    assertEquals(Map.of(rowId, AGENDA_PAGE + "eventId=" + rowId, singleId, AGENDA_PAGE + "eventId=" + singleId), clashLinks(date));
+    ScheduleConflictEventModel row = clashing(date).stream().filter(event -> event.getEventId() == rowId).findFirst().orElseThrow();
+    assertNull(row.getOccurrenceId());
+    tool.declineAgendaEventInvitation(row.getEventId(), row.getOccurrenceId());
+    assertEquals(EventAttendeeResponse.DECLINED, agendaEventAttendeeService.getEventResponse(rowId, null, userId));
+    assertEquals(EventAttendeeResponse.ACCEPTED, agendaEventAttendeeService.getEventResponse(seriesId, null, userId));
+  }
+
+  /**
+   * @param date the start of a clashing date
+   * @return the events of the clashes around it, as the tool gives them
+   * @throws Exception when they can't be read
+   */
+  private List<ScheduleConflictEventModel> clashing(ZonedDateTime date) throws Exception {
+    return tool.getScheduleConflicts(format(date.minusHours(1)), format(date.plusHours(3)))
+               .getConflicts()
+               .stream()
+               .flatMap(conflict -> conflict.getEvents().stream())
+               .toList();
+  }
+
+  /**
+   * @param date the start of a clashing date
+   * @return the link of each event of the clashes around it, by its id
+   * @throws Exception when they can't be read
+   */
+  private Map<Long, String> clashLinks(ZonedDateTime date) throws Exception {
+    return clashing(date).stream()
+                         .collect(Collectors.toMap(ScheduleConflictEventModel::getEventId, ScheduleConflictEventModel::getUrl));
   }
 
   /**

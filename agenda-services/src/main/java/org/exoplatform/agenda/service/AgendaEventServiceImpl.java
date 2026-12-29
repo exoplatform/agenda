@@ -211,6 +211,14 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                          .findFirst()
                          .orElse(null);
       if (event == null) {
+        // the same date written otherwise, such as the local midnight of an
+        // all-day date: read as the row lookup above reads it
+        event = occurrences.stream()
+                           .filter(occ -> Utils.isSameSeriesDate(recurrentEvent, occ.getOccurrence().getId(), occurrenceId))
+                           .findFirst()
+                           .orElse(null);
+      }
+      if (event == null) {
         event = occurrences.stream()
                            .filter(occ -> occ.getOccurrence()
                                              .getId()
