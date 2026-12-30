@@ -17,7 +17,6 @@
 package org.exoplatform.agenda.mcp;
 
 import java.time.DateTimeException;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -118,7 +117,7 @@ public class AgendaDatePollMovePrecheck implements McpToolCallPrecheck {
    * @return the dates the change would lose, empty when they can't be read: the
    *         tool then refuses the call itself
    */
-  private List<LocalDate> findLostDates(Event event, String start, String end, Map<String, Object> arguments, String username) {
+  private List<String> findLostDates(Event event, String start, String end, Map<String, Object> arguments, String username) {
     try {
       EventRecurrence recurrence =
                                  AgendaEventMcpTool.buildRecurrence(toText(arguments.get("recurrenceFrequency")),

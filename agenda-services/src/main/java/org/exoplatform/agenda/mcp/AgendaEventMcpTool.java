@@ -22,6 +22,7 @@ import static io.meeds.mcp.server.util.McpToolUtils.formatDate;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -37,7 +38,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -546,17 +546,18 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param recurrence new repetition, null when not given
    * @param userIdentityId the user the call runs as
    * @return those dates, in order, each the day it has in the series' own time
-   *         zone; empty when the event isn't a series or when
-   *         neither its dates nor its repetition are given
+   *         zone, with its hour when the series has several dates a day; empty
+   *         when the event isn't a series or when neither its dates nor its
+   *         repetition are given
    * @throws IllegalAccessException when the user can't update the series
    * @throws ObjectNotFoundException when the series isn't found
    */
-  static List<LocalDate> findLostDates(AgendaEventService agendaEventService,
-                                       Event stored,
-                                       String start,
-                                       String end,
-                                       EventRecurrence recurrence,
-                                       long userIdentityId) throws IllegalAccessException, ObjectNotFoundException {
+  static List<String> findLostDates(AgendaEventService agendaEventService,
+                                    Event stored,
+                                    String start,
+                                    String end,
+                                    EventRecurrence recurrence,
+                                    long userIdentityId) throws IllegalAccessException, ObjectNotFoundException {
     if (stored.getRecurrence() == null || (StringUtils.isAllBlank(start, end) && recurrence == null)) {
       return Collections.emptyList();
     }
@@ -566,9 +567,25 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                          recurrence,
                                                          userIdentityId)
                              .stream()
-                             .map(date -> Utils.getSeriesDate(stored, date.getOccurrence().getId()))
+                             .map(date -> date.getOccurrence().getId())
                              .sorted()
+                             .map(date -> nameSeriesDate(stored, date))
                              .toList();
+  }
+
+  /**
+   * @param series a series
+   * @param occurrenceId one of its dates
+   * @return its day in the series' own time zone, « 2027-03-01 », followed by
+   *         its hour when several dates of the series share a day
+   */
+  private static String nameSeriesDate(Event series, ZonedDateTime occurrenceId) {
+    String day = Utils.getSeriesDate(series, occurrenceId).toString();
+    if (series.isAllDay() || !Utils.hasSeveralDatesADay(series.getRecurrence())) {
+      return day;
+    }
+    ZoneId zone = series.getTimeZoneId() == null ? ZoneOffset.UTC : series.getTimeZoneId();
+    return day + " " + occurrenceId.withZoneSameInstant(zone).toLocalTime().withNano(0);
   }
 
   /**
@@ -579,11 +596,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param lostDates the dates it would delete
    * @throws IllegalArgumentException when there is one
    */
-  static void checkNoDateLost(long eventId, List<LocalDate> lostDates) {
+  static void checkNoDateLost(long eventId, List<String> lostDates) {
     if (!lostDates.isEmpty()) {
       // every one of them: the user accepts to lose only dates they were told
-      String named = lostDates.stream().map(LocalDate::toString).collect(Collectors.joining(", "));
-      throw new IllegalArgumentException(MSG_DATES_LOST.formatted(eventId, lostDates.size(), named));
+      throw new IllegalArgumentException(MSG_DATES_LOST.formatted(eventId, lostDates.size(), String.join(", ", lostDates)));
     }
   }
 

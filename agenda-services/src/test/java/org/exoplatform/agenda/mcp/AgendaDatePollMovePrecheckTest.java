@@ -37,6 +37,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventOccurrence;
@@ -120,7 +121,34 @@ class AgendaDatePollMovePrecheckTest {
     String many = refusal("Europe/Paris", ZonedDateTime.of(2027, 1, 1, 8, 0, 0, 0, ZoneOffset.UTC), 12);
     assertTrue(many.contains("12 date(s)") && many.contains(", 2027-01-12. "), many);
     event.setAllDay(true);
-    assertTrue(refusal("Asia/Tokyo", ZonedDateTime.of(2027, 1, 9, 0, 0, 0, 0, ZoneOffset.UTC), 1).contains(": 2027-01-09. "));
+    // a whole day kept as midnight UTC, still the day before in Los Angeles
+    assertTrue(refusal("America/Los_Angeles", ZonedDateTime.of(2027, 1, 9, 0, 0, 0, 0, ZoneOffset.UTC), 1).contains(": 2027-01-09. "));
+  }
+
+  /** Two lost dates of one day are told apart by their hour, in the series' zone; a whole day has none. */
+  @Test
+  void theLostDatesOfOneDayAreNamedWithTheirHour() throws Exception {
+    event.setStatus(EventStatus.CONFIRMED);
+    EventRecurrence hourly = new EventRecurrence();
+    hourly.setFrequency(EventRecurrenceFrequency.HOURLY);
+    event.setRecurrence(hourly);
+    ZonedDateTime late = ZonedDateTime.of(2027, 1, 9, 13, 30, 0, 0, ZoneOffset.UTC);
+    event.setTimeZoneId(ZoneId.of("Europe/Paris"));
+    when(agendaEventService.getOccurrencesLostByChange(eq(12L), any(), any(), any(), eq(7L))).thenReturn(List.of(lostDate(late), lostDate(late.minusHours(4))));
+    String message = assertThrows(IllegalArgumentException.class, () -> check(12L, "2027-03-02T09:00:00Z", null)).getMessage();
+    assertTrue(message.contains(": 2027-01-09 10:30, 2027-01-09 14:30. "), message);
+    event.setAllDay(true);
+    assertTrue(refusal("Europe/Paris", ZonedDateTime.of(2027, 1, 9, 0, 0, 0, 0, ZoneOffset.UTC), 1).contains(": 2027-01-09. "));
+  }
+
+  /**
+   * @param occurrenceId a date of the series
+   * @return it, as a change would lose it
+   */
+  private static Event lostDate(ZonedDateTime occurrenceId) {
+    Event date = new Event();
+    date.setOccurrence(new EventOccurrence(occurrenceId, true, false));
+    return date;
   }
 
   /**
@@ -133,9 +161,7 @@ class AgendaDatePollMovePrecheckTest {
     event.setTimeZoneId(ZoneId.of(zone));
     List<Event> lost = new ArrayList<>();
     for (int i = 0; i < count; i++) {
-      Event date = new Event();
-      date.setOccurrence(new EventOccurrence(first.plusDays(i), true, false));
-      lost.add(date);
+      lost.add(lostDate(first.plusDays(i)));
     }
     when(agendaEventService.getOccurrencesLostByChange(eq(12L), any(), any(), any(), eq(7L))).thenReturn(lost);
     return assertThrows(IllegalArgumentException.class, () -> check(12L, "2027-03-02T09:00:00Z", null)).getMessage();
