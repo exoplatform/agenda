@@ -1029,8 +1029,9 @@ class AgendaEventMcpToolTest {
   }
 
   /**
-   * The end stored for a number of hours is its first date's: the series is over
-   * after its last one.
+   * The end stored for a number of hours can be too early, on a series saved
+   * before EXO-98660 or repeated with a filter: the series is over after its last
+   * date.
    */
   @Test
   void updateAgendaEventTellsOfAnHourlySeriesStillRunning() throws Exception {

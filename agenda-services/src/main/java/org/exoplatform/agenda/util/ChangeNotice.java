@@ -223,7 +223,8 @@ public final class ChangeNotice {
       return isPast(stored.getEnd())
           && (sameRule ? isPast(newEnd) : !hasDateToCome(stored, newStart, newEnd, recurrence));
     }
-    // The end stored for a count of hours or less is its first date's
+    // The end stored for a count of hours or less can be too early: its first date's on
+    // a series saved before EXO-98660, and still when the repetition has a filter
     boolean unknownEnd = storedRecurrence.getCount() > 0 && Utils.hasSeveralDatesADay(storedRecurrence);
     ZonedDateTime lastEnd = storedRecurrence.getOverallEnd();
     boolean overBefore = unknownEnd ? !hasDateToCome(stored, stored.getStart(), stored.getEnd(), storedRecurrence) : isPast(lastEnd);
