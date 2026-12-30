@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -706,6 +707,48 @@ class AgendaEventClashAlertServiceTest {
     assertEquals("event:20", broadcasts.get(1).get("scope"));
     assertEquals("event:5@" + START.toEpochSecond(), broadcasts.get(2).get("recheck"));
     assertEquals("5", broadcasts.get(2).get("series"));
+  }
+
+  /**
+   * A former alert may name a date by a row made again since: when the meeting
+   * that didn't change isn't found, the alert is resolved, not deleted. Mutant:
+   * a meeting not found read as deleted, whichever it is.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void theOtherMeetingNotFoundIsNotGone() throws Exception {
+    Identity mary = new Identity(OrganizationIdentityProvider.NAME, "mary");
+    mary.setId("1");
+    when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
+    when(eventService.getEventById(20L)).thenReturn(event(20L, START, START.plusHours(1), "Review"));
+    lenient().when(eventService.getEventById(77L)).thenReturn(null);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+
+    service.checkAlert(Map.of("kind", "MEETING_CLASH", "user", "mary", "item", "event:20|event:77", "series", "20"));
+
+    assertEquals("event:20|event:77", broadcasts(1).get(0).get("scope"));
+  }
+
+  /**
+   * A meeting deleted for more people than the bound has the alerts of the first
+   * ones read again, and everybody's open ones resolved. Mutant: no bound.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aDeleteAsksForABoundedNumberOfPeople() throws Exception {
+    List<EventAttendee> people = new ArrayList<>();
+    for (long id = 1; id <= 201; id++) {
+      user(id, "user" + id);
+      people.add(attendee(id, EventAttendeeResponse.ACCEPTED));
+    }
+
+    service.eventDeleted(20L, event(20L, START, START.plusHours(2), "Review"), new EventAttendeeList(people));
+
+    List<Map<String, String>> broadcasts = broadcasts(401);
+    assertEquals(201, broadcasts.stream().filter(map -> map.get("scope") != null).count());
+    assertEquals(200, broadcasts.stream().filter(map -> "true".equals(map.get("settled"))).count());
   }
 
   /**

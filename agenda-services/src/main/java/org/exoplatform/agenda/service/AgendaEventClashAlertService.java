@@ -25,6 +25,7 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -228,7 +229,9 @@ public class AgendaEventClashAlertService {
    * Asks EVA for the alerts of those a meeting is gone for, the resolved ones
    * included: the attendees a change took out of it, and all of them once it is
    * cancelled, or once a series ends sooner. Each alert is then read alone: a
-   * person taken out of a series may still be in one of its dates.
+   * person taken out of a series may still be in one of its dates. Past
+   * {@value #MAX_ATTENDEES} people, the others' alerts stay as the change
+   * resolved them.
    *
    * @param eventId the meeting that changed
    * @param followingId the series that holds its following dates since the
@@ -245,12 +248,7 @@ public class AgendaEventClashAlertService {
     if (event.getStatus() == EventStatus.CANCELLED || shortened && followingId <= 0) {
       userAttendees(eventId).forEach(attendee -> identityIds.add(attendee.getIdentityId()));
     }
-    for (long identityId : identityIds) {
-      String userName = userName(identityId);
-      if (userName != null) {
-        recheckAll(event, followingId, shortened, userName);
-      }
-    }
+    recheckAll(event, followingId, shortened, identityIds);
   }
 
   /**
@@ -297,8 +295,8 @@ public class AgendaEventClashAlertService {
       broadcast(sync(userName, item, Set.of()));
       boolean shortened = Boolean.parseBoolean(alert.get("shortened"));
       if (Arrays.stream(keys)
-                .anyMatch(key -> isDateOf(key, seriesId) ? isGone(key, followingId, shortened, identityId)
-                                                         : isGone(key, 0, false, identityId))) {
+                .anyMatch(key -> isDateOf(key, seriesId) ? isGone(key, true, followingId, shortened, identityId)
+                                                         : isGone(key, false, 0, false, identityId))) {
         broadcast(gone(userName, item));
       }
       return;
@@ -397,10 +395,10 @@ public class AgendaEventClashAlertService {
       String userName = userName(attendee.getIdentityId());
       if (userName != null) {
         scopes.forEach(scope -> broadcast(sync(userName, scope, Set.of())));
-        if (formerEvent != null) {
-          recheckAll(formerEvent, 0, false, userName);
-        }
       }
+    }
+    if (formerEvent != null) {
+      recheckAll(formerEvent, 0, false, attendees.getEventAttendees().stream().map(EventAttendee::getIdentityId).toList());
     }
   }
 
@@ -540,20 +538,29 @@ public class AgendaEventClashAlertService {
   }
 
   /**
-   * Asks EVA for a user's alerts on a meeting, the resolved ones included, which
-   * stay so while the meeting is still theirs.
+   * Asks EVA for people's alerts on a meeting, the resolved ones included, which
+   * stay so while the meeting is still theirs: one request each, for the first
+   * {@value #MAX_ATTENDEES}.
    *
    * @param event a meeting, a date of a series or a series
    * @param followingId the series that holds its following dates, 0 for none
    * @param shortened whether a change ended it sooner
-   * @param userName the user
+   * @param identityIds the people, those that are no user ignored
    */
-  private void recheckAll(Event event, long followingId, boolean shortened, String userName) {
-    Map<String, String> recheck = isSeries(event) ? recheck(event.getId(), followingId, shortened)
-                                                  : recheck(eventKey(event), seriesIdOf(event));
-    recheck.put("user", userName);
-    recheck.put("settled", "true");
-    broadcast(recheck);
+  private void recheckAll(Event event, long followingId, boolean shortened, Collection<Long> identityIds) {
+    if (identityIds.size() > MAX_ATTENDEES) {
+      LOG.warn("Meeting {} is gone for {} people: the resolved alerts of the first {} only are deleted",
+               event.getId(),
+               identityIds.size(),
+               MAX_ATTENDEES);
+    }
+    identityIds.stream().limit(MAX_ATTENDEES).map(this::userName).filter(Objects::nonNull).forEach(userName -> {
+      Map<String, String> recheck = isSeries(event) ? recheck(event.getId(), followingId, shortened)
+                                                    : recheck(eventKey(event), seriesIdOf(event));
+      recheck.put("user", userName);
+      recheck.put("settled", "true");
+      broadcast(recheck);
+    });
   }
 
   /**
@@ -570,22 +577,30 @@ public class AgendaEventClashAlertService {
    * elsewhere, is not.
    *
    * @param key the key the alert has for the meeting
+   * @param changed whether it is the meeting that changed. The other one, when
+   *          it isn't found, tells nothing: its own delete is told apart, and a
+   *          former alert may name a date by a row made again since
    * @param followingId the series that holds its series' following dates since
    *          the change, 0 when none does
    * @param shortened whether the change ended its series sooner
    * @param identityId the alert's user
    * @return true when it is gone
    */
-  private boolean isGone(String key, long followingId, boolean shortened, long identityId) {
+  private boolean isGone(String key, boolean changed, long followingId, boolean shortened, long identityId) {
     long eventId = NumberUtils.toLong(StringUtils.substringBefore(StringUtils.removeStart(key, KEY_PREFIX), "@"));
     Event event = eventId <= 0 ? null : eventService.getEventById(eventId);
-    if (event == null || event.getStatus() == EventStatus.CANCELLED) {
+    if (event == null) {
+      return changed;
+    }
+    if (event.getStatus() == EventStatus.CANCELLED) {
       return true;
     }
     if (!key.contains("@") || !isSeries(event)) {
       return !isInvited(eventId, identityId);
     }
-    Event date = dateOfKey(List.of(event), key);
+    // A person invited to one date only has a row there and none on the series,
+    // whose stored dates pass to the one that follows
+    Event date = dateOfKey(readEvents(eventId, followingId), key);
     if (date != null) {
       return date.getStatus() == EventStatus.CANCELLED || answerOf(date, identityId) == null;
     }
@@ -611,7 +626,11 @@ public class AgendaEventClashAlertService {
    * @return true when it gives no date from that day on
    */
   private static boolean isPastTheEnd(Event series, String key) {
-    return Utils.getOccurrences(series, Utils.getSeriesDate(series, occurrenceIdOf(key)), null, 1).isEmpty();
+    LocalDate day = Utils.getSeriesDate(series, occurrenceIdOf(key));
+    ZonedDateTime overallEnd = series.getRecurrence().getOverallEnd();
+    // Read a day further: east of UTC, the end's UTC day is the one before
+    LocalDate lastDay = overallEnd == null ? null : overallEnd.withZoneSameInstant(ZoneOffset.UTC).toLocalDate().plusDays(1);
+    return lastDay != null && (day.isAfter(lastDay) || Utils.getOccurrences(series, day, lastDay, 1).isEmpty());
   }
 
   /**

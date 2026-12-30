@@ -1023,6 +1023,88 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A person invited to one date of a series only is still in it once "this and
+   * upcoming" moves it away: the alert is resolved, not deleted.
+   * <p>
+   * Mutant: the date looked for in the former series alone.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testSplitKeepsTheResolvedAlertOfWhoIsInOneDateOnly() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = tenOClock();
+    Event late = createAcceptedMeeting("Late", day.plusDays(2), day.plusDays(2).plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
+    Event date = computedDates(series, day, day.plusDays(2)).get(2);
+    String item = itemOf(late, date);
+    without(series, attendeeId, moverId);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), date.getOccurrence().getId());
+    List<EventAttendee> people = new ArrayList<>(agendaEventAttendeeService.getEventAttendees(row.getId()).getEventAttendees());
+    assertTrue(people.stream().noneMatch(attendee -> attendee.getIdentityId() == attendeeId));
+    people.add(new EventAttendee(0, row.getId(), attendeeId, null));
+    agendaEventService.updateEvent(agendaEventService.getEventById(row.getId(), null, moverId),
+                                   people,
+                                   null,
+                                   null,
+                                   null,
+                                   null,
+                                   false,
+                                   moverId);
+    agendaEventAttendeeService.sendEventResponse(row.getId(), attendeeId, EventAttendeeResponse.ACCEPTED);
+
+    split(series, day.plusDays(1), day.plusDays(1).plusHours(6), moverId);
+    assertResolved(answered(eventUpdateReference.get(), item), item);
+  }
+
+  /**
+   * East of UTC, a series that ends sooner and gives fewer days still goes on
+   * after the alert's day when only its last date is left: the alert is
+   * resolved, and deleted on a day past that last date. The same holds for a
+   * series that ends by a number of dates.
+   * <p>
+   * Mutants: the last date lost with the end's UTC day; a lower count not read
+   * as a sooner end.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testLastDateEastOfUtcIsReadBeforeTheAlertIsGone() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZoneId zone = ZoneId.of("Australia/Brisbane");
+    ZonedDateTime day = LocalDate.now().plusDays(3).atTime(8, 0).atZone(zone);
+    Event before = createAcceptedMeeting("Before the last", day.plusDays(5), day.plusDays(5).plusHours(1), moverId, attendeeId);
+    Event after = createAcceptedMeeting("After the last", day.plusDays(7), day.plusDays(7).plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(day, day.plusHours(1), false, zone, moverId, attendeeId);
+    save(series, toSave -> toSave.getRecurrence().setUntil(day.plusDays(10).toLocalDate()), moverId);
+    String beforeItem = itemOf(before, computedDates(agendaEventService.getEventById(series.getId()), day.plusDays(5), day.plusDays(5)).get(0));
+    String afterItem = itemOf(after, computedDates(agendaEventService.getEventById(series.getId()), day.plusDays(7), day.plusDays(7)).get(0));
+    // Days 0, 3 and 6
+    AgendaEventModification ended = save(series, toSave -> {
+      toSave.getRecurrence().setInterval(3);
+      toSave.getRecurrence().setCount(0);
+      toSave.getRecurrence().setUntil(day.plusDays(6).toLocalDate());
+    }, moverId);
+    assertTrue(ended.isShortened());
+    assertResolved(answered(ended, beforeItem), beforeItem);
+    assertGone(answered(ended, afterItem), afterItem);
+
+    Event counted = createAcceptedSeries(day, day.plusHours(1), false, zone, moverId, attendeeId);
+    save(counted, toSave -> toSave.getRecurrence().setUntil(day.plusDays(10).toLocalDate()), moverId);
+    String countedItem = itemOf(after, computedDates(agendaEventService.getEventById(counted.getId()), day.plusDays(7), day.plusDays(7)).get(0));
+    AgendaEventModification nine = save(counted, toSave -> {
+      toSave.getRecurrence().setUntil(null);
+      toSave.getRecurrence().setCount(9);
+    }, moverId);
+    assertNotNull(answered(nine, countedItem).get(0).get("refresh"));
+    AgendaEventModification three = save(counted, toSave -> toSave.getRecurrence().setCount(3), moverId);
+    assertTrue(three.isShortened());
+    assertGone(answered(three, countedItem), countedItem);
+  }
+
+  /**
    * Saves a meeting without one of its attendees, as the form does it.
    *
    * @param event a meeting, a date of a series or a series
