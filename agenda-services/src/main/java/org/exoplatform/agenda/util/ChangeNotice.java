@@ -37,14 +37,16 @@ import org.exoplatform.agenda.model.EventRecurrence;
 
 /**
  * Whether the people invited to an event are told of what the assistant does to
- * it. The tool that acts and the card that asks for its approval read this one
- * rule, so that the card never announces a message that isn't sent
- * (EXO-98649).
+ * it. It is public so that whatever announces such a message before it is sent
+ * reads the rule the tool applies (EXO-98649).
  */
 public final class ChangeNotice {
 
   /** Length of a day written alone, « 2027-03-01 ». */
   private static final int       DAY_LENGTH  = 10;
+
+  /** How far a repetition is looked at, in years. */
+  private static final int       MAX_YEARS   = 1000;
 
   private static final LocalTime LAST_MINUTE = LocalTime.of(23, 59);
 
@@ -268,7 +270,34 @@ public final class ChangeNotice {
     }
     // From early enough to find a date begun before today and not over yet
     LocalDate from = LocalDate.now(ZoneOffset.UTC).minusDays(Duration.between(start, end).toDays() + 2);
-    return Utils.getOccurrences(changed, from, null, 0).stream().anyMatch(date -> !isPast(date.getEnd()));
+    // The next five years first, then as far as the repetition can go: only a
+    // rare one has no date before
+    return hasDateToCome(changed, from, null) || hasDateToCome(changed, from, getHorizon(start, recurrence));
+  }
+
+  /**
+   * @param series an event with its repetition
+   * @param from the first day to look at
+   * @param to the last one, null for five years later
+   * @return true when one of its dates there isn't over
+   */
+  private static boolean hasDateToCome(Event series, LocalDate from, LocalDate to) {
+    return Utils.getOccurrences(series, from, to, 0).stream().anyMatch(date -> !isPast(date.getEnd()));
+  }
+
+  /**
+   * @param start the start of a series
+   * @param recurrence its repetition, which ends
+   * @return a day no date of it comes after: its last day, or for a number of
+   *         dates eight times their years, since a 29 February is skipped for up
+   *         to eight years
+   */
+  private static LocalDate getHorizon(ZonedDateTime start, EventRecurrence recurrence) {
+    if (recurrence.getCount() <= 0) {
+      return recurrence.getUntil();
+    }
+    long years = 8L * recurrence.getCount() * Math.max(1, recurrence.getInterval());
+    return start.toLocalDate().plusYears(Math.min(years, MAX_YEARS));
   }
 
   /**

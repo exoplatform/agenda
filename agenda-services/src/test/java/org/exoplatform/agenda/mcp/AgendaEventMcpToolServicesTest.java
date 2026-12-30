@@ -299,6 +299,57 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A series moved to another day no longer has the dates it stored, and loses
+   * them, as on the page: the tool's description says so.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aSeriesMovedToAnotherDayLosesTheDatesItStored() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    assertSeriesLosesItsStoredDates(start, start.plusDays(1));
+  }
+
+  /**
+   * A series given a later first date loses the dates before it, on the same
+   * day of the week too: the tool's description says that a series' start is its
+   * first date.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aSeriesGivenALaterFirstDateLosesTheDatesBeforeIt() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).minusDays(28).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    assertSeriesLosesItsStoredDates(start, start.plusDays(35));
+  }
+
+  /**
+   * @param start the first date of a weekly series
+   * @param newStart the first date given to it
+   * @throws Exception when the series can't be created or updated
+   */
+  private void assertSeriesLosesItsStoredDates(ZonedDateTime start, ZonedDateTime newStart) throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    series.getRecurrence().setUntil(start.plusDays(70).toLocalDate());
+    long seriesId = createEvent(series, userId, testuser1Identity, testuser2Identity).getId();
+    long answeredId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(7)).getId();
+    agendaEventAttendeeService.sendEventResponse(answeredId, Long.parseLong(testuser2Identity.getId()), EventAttendeeResponse.ACCEPTED);
+    long changedId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(14)).getId();
+    agendaEventService.updateEventFields(changedId, Map.of("location", List.of("Own room")), false, false, userId);
+    restartTransaction();
+    assertNotNull(agendaEventService.getEventById(changedId));
+
+    tool.updateAgendaEvent(seriesId, null, null, null, format(newStart), format(newStart.plusHours(1)), null, null, null, null, null);
+    restartTransaction();
+
+    assertNull(agendaEventService.getEventById(answeredId));
+    assertNull(agendaEventService.getEventById(changedId));
+  }
+
+  /**
    * A day a weekly series doesn't have isn't cancelled, and stores nothing.
    *
    * @throws Exception when the series can't be created

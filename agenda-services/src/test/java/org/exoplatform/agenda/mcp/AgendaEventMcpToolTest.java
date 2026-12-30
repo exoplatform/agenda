@@ -1048,6 +1048,22 @@ class AgendaEventMcpToolTest {
     updateAndVerifyTold(false, "Another room", null, null, true);
   }
 
+  /** A rare repetition whose next date is more than five years away isn't over; one that has none left is. */
+  @Test
+  void updateAgendaEventTellsOfARareRepetition() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).minusYears(4).withNano(0);
+    stored.setStart(start);
+    stored.setEnd(start.plusHours(1));
+    stored.setTimeZoneId(ZoneOffset.UTC);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 10, null, 3, null);
+    verifySeriesUpdateTells(true);
+    Mockito.clearInvocations(agendaEventService);
+    stored.setRecurrence(null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 1, null, 3, null);
+    verifySeriesUpdateTells(false);
+  }
+
   /** A repetition that begins years from now is to come, however far. */
   @Test
   void updateAgendaEventTellsOfARepetitionFarAhead() throws Exception {

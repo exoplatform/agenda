@@ -592,7 +592,9 @@ public class AgendaTemplateBuilderIcsAttachmentTest extends BaseAgendaEventTest 
                                                      attendees,
                                                      NotificationUtils.AGENDA_EVENT_CANCELLED_NOTIFICATION_PLUGIN,
                                                      AgendaEventModificationType.DELETED);
-      assertStartsAt(event, buildMessage(notification, recipient, mailProvider(), NotificationUtils.EVENT_CANCELLED_KEY, false, false));
+      MessageInfo messageInfo = buildMessage(notification, recipient, mailProvider(), NotificationUtils.EVENT_CANCELLED_KEY, false, false);
+      Assert.assertNotNull("the recipient must be told of the cancellation", messageInfo);
+      Assert.assertNull("the file would add the cancelled meeting to their calendar", messageInfo.getAttachment());
     }
   }
 
