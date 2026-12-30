@@ -18,8 +18,10 @@ package org.exoplatform.agenda.service;
 
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.exoplatform.agenda.constant.AgendaEventModificationType;
@@ -49,6 +51,16 @@ public interface AgendaEventAttendeeService {
   List<EventAttendee> getEventAttendees(long eventId,
                                         ZonedDateTime occurrenceId,
                                         EventAttendeeResponse... responses);
+
+  /**
+   * Retrieves the attendees of several events at once. No access is checked:
+   * the caller has decided which events its user may read.
+   *
+   * @param eventIds event identifiers
+   * @return one entry per requested event, as
+   *         {@link #getEventAttendees(long)} returns it
+   */
+  Map<Long, EventAttendeeList> getEventAttendeesByEventIds(Collection<Long> eventIds);
 
   /**
    * Return the list of attendees of an event having a specific responses.

@@ -1,7 +1,10 @@
 package org.exoplatform.agenda.storage;
 
+import java.util.Collection;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.apache.commons.collections.CollectionUtils;
@@ -73,6 +76,28 @@ public class AgendaEventAttendeeStorage {
   public EventAttendeeList getEventAttendees(long eventId, long identityId) {
     List<EventAttendeeEntity> eventAttendeeEntities = eventAttendeeDAO.getEventAttendees(eventId, identityId);
     return fromAttendeeEntities(eventId, eventAttendeeEntities);
+  }
+
+  /**
+   * Reads the attendees of several events, in one statement per 1,000 events.
+   *
+   * @param eventIds event identifiers
+   * @return one entry per requested event, an empty list for an event with no
+   *         attendee; no statement is sent for no identifier
+   */
+  public Map<Long, EventAttendeeList> getEventAttendeesByEventIds(Collection<Long> eventIds) {
+    Map<Long, EventAttendeeList> result = new HashMap<>();
+    if (CollectionUtils.isEmpty(eventIds)) {
+      return result;
+    }
+    Map<Long, List<EventAttendeeEntity>> entities =
+                                                  Utils.readBySlices(eventIds,
+                                                                     eventAttendeeDAO::getEventAttendeesByEventIds)
+                                                                  .stream()
+                                                                  .collect(Collectors.groupingBy(entity -> entity.getEvent()
+                                                                                                                 .getId()));
+    eventIds.forEach(eventId -> result.put(eventId, fromAttendeeEntities(eventId, entities.get(eventId))));
+    return result;
   }
 
   /**

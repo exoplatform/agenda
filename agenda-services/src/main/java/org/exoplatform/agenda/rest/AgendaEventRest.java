@@ -24,6 +24,7 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.annotation.security.RolesAllowed;
 import javax.ws.rs.*;
@@ -279,7 +280,10 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       // default a null carries, which is what the MCP tools rely on
       eventFilter.setCalendarIds(calendarIds == null ? Collections.emptyList() : calendarIds);
       eventFilter.setSubscribedCalendarsIncluded(includeSubscribedCalendars);
-      List<Event> events = agendaEventService.getEvents(eventFilter, userTimeZone, userIdentityId);
+      // Attendees, conferences and remote events are read once for the whole
+      // page
+      Map<Long, EventAttendeeList> readAttendees = new HashMap<>();
+      List<Event> events = agendaEventService.getEvents(eventFilter, userTimeZone, userIdentityId, readAttendees);
       Map<Long, EventAttendeeList> attendeesByParentEventId = new HashMap<>();
       Map<Long, List<EventConference>> conferencesByParentEventId = new HashMap<>();
       Map<Long, List<EventReminder>> remindersByParentEventId = new HashMap<>();
@@ -288,6 +292,24 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       List<String> expandProperties = StringUtils.isBlank(expand) ? Collections.emptyList()
                                                                   : Arrays.asList(StringUtils.split(expand.replaceAll(" ", ""),
                                                                                                     ","));
+      if (expandProperties.contains("all") || expandProperties.contains("conferences")) {
+        try {
+          List<Long> shownEventIds = events.stream()
+                                           .filter(event -> !event.isMasked())
+                                           .map(event -> event.getId() > 0 ? event.getId() : event.getParentId())
+                                           .distinct()
+                                           .toList();
+          conferencesByParentEventId.putAll(agendaEventConferenceService.getEventConferencesByEventIds(shownEventIds));
+        } catch (Exception e) {
+          LOG.warn("Error retrieving the conferences of the events, retrieve them event by event", e);
+        }
+      }
+      List<Long> eventAndSeriesIds = events.stream()
+                                           .flatMap(event -> Stream.of(event.getId(), event.getParentId()))
+                                           .filter(id -> id > 0)
+                                           .distinct()
+                                           .toList();
+      remoteEventByParentEventId.putAll(agendaRemoteEventService.findRemoteEventsByEventIds(eventAndSeriesIds, userIdentityId));
       List<EventEntity> eventEntities = events.stream().map(event -> {
         EventEntity eventEntity = RestEntityBuilder.fromEvent(agendaCalendarService,
                                                               agendaEventService,
@@ -303,7 +325,8 @@ public class AgendaEventRest implements ResourceContainer, Startable {
                           eventEntity,
                           occurrenceId,
                           attendeesByParentEventId,
-                          0l);
+                          0l,
+                          readAttendees);
           } catch (Exception e) {
             LOG.warn("Error retrieving event reminders, retrieve event without it", e);
           }
@@ -314,7 +337,8 @@ public class AgendaEventRest implements ResourceContainer, Startable {
                           eventEntity,
                           occurrenceId,
                           attendeesByParentEventId,
-                          userIdentityId);
+                          userIdentityId,
+                          readAttendees);
           } catch (Exception e) {
             LOG.warn("Error retrieving event reminders, retrieve event without it", e);
           }
@@ -351,7 +375,7 @@ public class AgendaEventRest implements ResourceContainer, Startable {
             LOG.warn("Error retrieving event date options, retrieve event without it", e);
           }
         }
-        fillRemoteEvent(agendaRemoteEventService, eventEntity, userIdentityId);
+        fillRemoteEvent(agendaRemoteEventService, eventEntity, userIdentityId, remoteEventByParentEventId);
         if (eventEntity.getParent() != null) {
           fillRemoteEvent(agendaRemoteEventService, eventEntity.getParent(), userIdentityId, remoteEventByParentEventId);
         }

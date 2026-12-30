@@ -1,6 +1,8 @@
 package org.exoplatform.agenda.service;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.plugin.RemoteProviderDefinitionPlugin;
@@ -97,5 +99,15 @@ public interface AgendaRemoteEventService {
    *         information
    */
   RemoteEvent findRemoteEvent(long eventId, long userIdentityId);
+
+  /**
+   * Retrieves the remote events of one user for several events at once.
+   *
+   * @param eventIds event identifiers
+   * @param userIdentityId user identity technical identifier
+   * @return one entry per requested event, <code>null</code> when the user has
+   *         no remote event for it
+   */
+  Map<Long, RemoteEvent> findRemoteEventsByEventIds(Collection<Long> eventIds, long userIdentityId);
 
 }
