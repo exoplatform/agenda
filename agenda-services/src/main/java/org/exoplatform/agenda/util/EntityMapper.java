@@ -184,7 +184,11 @@ public class EntityMapper {
 
   /**
    * The dates a write of a series computes to find where it starts and ends:
-   * up to its until or its count, and over two months when it has no end.
+   * up to its until or its count, and over two months when it has no end. A
+   * count gives a window of that many intervals after the start: the dates of a
+   * rule that skips some of them, with a filter on the hours or the week days
+   * for instance, go on after it, and the stored end is then before its last
+   * date.
    */
   static PeriodList writtenDates(EventRecurrence recurrence,
                                  Recur recur,
@@ -200,12 +204,42 @@ public class EntityMapper {
     VEvent vevent = new VEvent(startDateTime, endDateTime, summary);
     vevent.getProperties().add(new RRule(recur));
 
+    return vevent.calculateRecurrenceSet(writtenWindow(recurrence, allDay, start, end, eventZoneId, ical4jTimezone));
+  }
+
+  /**
+   * The number of dates {@link #writtenDates} computes, counted no further than
+   * a maximum.
+   */
+  static int countWrittenDates(EventRecurrence recurrence,
+                               Recur recur,
+                               boolean allDay,
+                               ZonedDateTime start,
+                               ZonedDateTime end,
+                               ZoneId eventZoneId,
+                               TimeZone ical4jTimezone,
+                               int max) {
+    DateTime startDateTime = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
+    Period window = writtenWindow(recurrence, allDay, start, end, eventZoneId, ical4jTimezone);
+    // As the library's recurrence set: the dates that start before the window
+    // and end in it count too
+    DateTime from = new DateTime(Date.from(start.toInstant().minus(Duration.between(start, end))), ical4jTimezone);
+    return recur.getDates(startDateTime, from, window.getEnd(), null, max).size();
+  }
+
+  /** The window {@link #writtenDates} computes the dates of */
+  static Period writtenWindow(EventRecurrence recurrence,
+                              boolean allDay,
+                              ZonedDateTime start,
+                              ZonedDateTime end,
+                              ZoneId eventZoneId,
+                              TimeZone ical4jTimezone) {
     DateTime ical4jFrom = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
 
     ZonedDateTime untilDateTime;
-    if (recurrence.getUntil() != null) {
-      untilDateTime = recurrence.getUntil().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
-    } else if (recurrence.getCount() > 0) {
+    // A rule with both is stored with its count, without its end
+    // (Utils#getICalendarRecur): the count comes first here too
+    if (recurrence.getCount() > 0) {
       if (allDay) {
         untilDateTime = end.toLocalDate().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
       } else {
@@ -225,9 +259,20 @@ public class EntityMapper {
         case DAILY:
           untilDateTime = untilDateTime.plusDays(countIntervals);
           break;
+        case HOURLY:
+          untilDateTime = untilDateTime.plusHours(countIntervals);
+          break;
+        case MINUTELY:
+          untilDateTime = untilDateTime.plusMinutes(countIntervals);
+          break;
+        case SECONDLY:
+          untilDateTime = untilDateTime.plusSeconds(countIntervals);
+          break;
         default:
           break;
       }
+    } else if (recurrence.getUntil() != null) {
+      untilDateTime = recurrence.getUntil().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
     } else {
       untilDateTime = end.plusMonths(2);
     }
@@ -235,10 +280,20 @@ public class EntityMapper {
 
     Period period = new Period(ical4jFrom, ical4jTo);
     period.setTimeZone(ical4jTimezone);
-    return vevent.calculateRecurrenceSet(period);
+    return period;
   }
 
   public static EventEntity toEntity(Event event) {
+    return toEntity(event, false);
+  }
+
+  /**
+   * @param event the event to store
+   * @param keepsStoredDates true when the save moves no date of a series: its
+   *          stored start and end are kept and none of its dates is computed
+   * @return the entity to store
+   */
+  public static EventEntity toEntity(Event event, boolean keepsStoredDates) {
     ZoneId eventZoneId = event.getTimeZoneId() == null ? ZoneOffset.UTC : event.getTimeZoneId();
     // iCal4j doesn't recognize ZoneOffset.UTC, thus we use here
     // ZoneId.of("UTC")
@@ -313,6 +368,12 @@ public class EntityMapper {
       eventEntity.setStartDate(AgendaDateUtils.toDate(startUTC));
       eventEntity.setEndDate(AgendaDateUtils.toDate(endUTC));
     } else if (event.getStatus() != EventStatus.CANCELLED) {
+      // A save that moves no date of the series: it keeps its stored start and
+      // end, and no date is computed
+      if (keepsStoredDates && recurrence.getOverallStart() != null) {
+        keepOverallDates(eventEntity, event.isAllDay(), recurrence);
+        return eventEntity;
+      }
       DateTime startDateTime = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
       Recur recur = Utils.getICalendarRecur(recurrence, eventZoneId);
       boolean neverEnds = recurrence.getUntil() == null && recurrence.getCount() <= 0;

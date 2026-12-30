@@ -103,8 +103,8 @@ public class CachedAgendaEventStorage extends AgendaEventStorage {
   }
 
   @Override
-  public Event updateEvent(Event event) {
-    Event updatedEvent = super.updateEvent(event);
+  public Event updateEvent(Event event, boolean keepsStoredDates) {
+    Event updatedEvent = super.updateEvent(event, keepsStoredDates);
     this.eventFutureCache.remove(event.getId());
     DecideContext.recordEvent(event.getId());
     return updatedEvent;

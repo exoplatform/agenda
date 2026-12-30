@@ -388,7 +388,20 @@ public class AgendaEventStorage {
   }
 
   public Event updateEvent(Event event) {
-    EventEntity eventEntity = EntityMapper.toEntity(event);
+    return updateEvent(event, false);
+  }
+
+  /**
+   * Updates an event.
+   *
+   * @param event the event
+   * @param keepsStoredDates true when the save moves no date of a series: the
+   *          stored start and end of the series are kept, and none of its dates
+   *          is computed
+   * @return the stored event
+   */
+  public Event updateEvent(Event event, boolean keepsStoredDates) {
+    EventEntity eventEntity = EntityMapper.toEntity(event, keepsStoredDates);
 
     updateEventParent(event, eventEntity);
     updateEventCalendar(event, eventEntity);
