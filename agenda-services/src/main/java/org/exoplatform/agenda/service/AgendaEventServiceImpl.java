@@ -198,10 +198,18 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (exceptionalOccurrenceEvent != null) {
       event = exceptionalOccurrenceEvent;
     } else {
-      List<Event> occurrences = Utils.getOccurrences(recurrentEvent,
-                                                     occurrenceId.toLocalDate().minusDays(1),
-                                                     occurrenceId.toLocalDate().plusDays(1),
-                                                     3);
+      List<Event> occurrences;
+      if (Utils.hasSeveralDatesADay(recurrentEvent.getRecurrence())) {
+        // The day asked bounds them, never a count: the date asked may be the
+        // last of its day
+        LocalDate day = Utils.getSeriesDate(recurrentEvent, occurrenceId);
+        occurrences = Utils.getOccurrences(recurrentEvent, day, day, 0);
+      } else {
+        occurrences = Utils.getOccurrences(recurrentEvent,
+                                           occurrenceId.toLocalDate().minusDays(1),
+                                           occurrenceId.toLocalDate().plusDays(1),
+                                           3);
+      }
       ZonedDateTime occurrenceIdUTC = occurrenceId.withZoneSameInstant(ZoneOffset.UTC);
       event = occurrences.stream()
                          .filter(occ -> occ.getOccurrence()
@@ -210,6 +218,14 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                            .equals(occurrenceIdUTC))
                          .findFirst()
                          .orElse(null);
+      if (event == null) {
+        // the same date written otherwise, such as the local midnight of an
+        // all-day date: read as the row lookup above reads it
+        event = occurrences.stream()
+                           .filter(occ -> Utils.isSameSeriesDate(recurrentEvent, occ.getOccurrence().getId(), occurrenceId))
+                           .findFirst()
+                           .orElse(null);
+      }
       if (event == null) {
         event = occurrences.stream()
                            .filter(occ -> occ.getOccurrence()
@@ -4239,6 +4255,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
           }
           event.setStart(occurrenceEvent.getStart());
           event.setEnd(occurrenceEvent.getEnd());
+          event.setShownDate(occurrenceEvent);
         }
       }
       return event;

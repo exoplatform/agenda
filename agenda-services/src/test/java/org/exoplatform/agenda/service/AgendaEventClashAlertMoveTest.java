@@ -292,9 +292,12 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
 
   /**
    * One date of a series that has no row yet, saved at other dates as the form
-   * does it: the clash is named by the key the date had before.
+   * does it: the clash is named by the key the date had before. Its link opens
+   * the moved date, and still opens the date once its row is deleted, then made
+   * again.
    * <p>
-   * Mutants: as for the date the reminder job stored.
+   * Mutants: as for the date the reminder job stored; the link made with the
+   * row's id, or with the date's new start.
    *
    * @throws Exception when a write fails unexpectedly
    */
@@ -320,6 +323,24 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     List<Map<String, String>> clashes = candidates.stream().filter(candidate -> candidate.get("item") != null).toList();
     assertEquals("one clash is handed over: " + candidates, 1, clashes.size());
     assertEquals(Set.of(AgendaEventClashAlertService.eventKey(meeting), dateKey), Set.of(clashes.get(0).get("item").split("\\|")));
+
+    // the alert's link outlives the row (EXO-98628)
+    String link = clashes.get(0).get("link");
+    ZonedDateTime occurrenceId = dateOfLink(link, series.getId());
+    assertEquals(day.plusHours(4).toInstant(), occurrenceId.toInstant());
+    assertEquals(saved.getId(), agendaEventService.getEventOccurrence(series.getId(), occurrenceId, ZoneOffset.UTC, attendeeId).getId());
+
+    restartTransaction();
+    agendaEventStorage.deleteEventById(saved.getId());
+    restartTransaction();
+    Event computed = agendaEventService.getEventOccurrence(series.getId(), occurrenceId, ZoneOffset.UTC, attendeeId);
+    assertEquals(0, computed.getId());
+    assertEquals(day.plusHours(4).toInstant(), computed.getStart().toInstant());
+
+    Event again = agendaEventService.saveEventExceptionalOccurrence(series.getId(), occurrenceId);
+    assertNotEquals(saved.getId(), again.getId());
+    assertEquals(again.getId(), agendaEventService.getEventOccurrence(series.getId(), occurrenceId, ZoneOffset.UTC, attendeeId).getId());
+    assertEquals(link, AgendaEventClashAlertService.eventPath(again));
   }
 
   /**
@@ -1035,4 +1056,16 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
                                   }
                                 });
   }
+
+  /**
+   * @param link an alert's link to a date of a series
+   * @param seriesId the series
+   * @return the date it names, as the agenda page reads it
+   */
+  private static ZonedDateTime dateOfLink(String link, long seriesId) {
+    String prefix = "agenda?parentId=" + seriesId + "&occurrenceId=";
+    assertTrue(link, link.startsWith("/portal/") && link.contains(prefix));
+    return AgendaDateUtils.parseRFC3339ToZonedDateTime(link.substring(link.indexOf(prefix) + prefix.length()), ZoneOffset.UTC);
+  }
+
 }

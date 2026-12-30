@@ -103,6 +103,7 @@ import org.exoplatform.agenda.service.AgendaScheduleConflictService;
 import org.exoplatform.agenda.service.AgendaUserSettingsService;
 import org.exoplatform.agenda.util.AgendaDateUtils;
 import org.exoplatform.agenda.util.CalendarFeedIcsWriter;
+import org.exoplatform.agenda.util.NotificationUtils;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.utils.CommonsUtils;
@@ -1548,7 +1549,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                 formatDate(Date.from(event.getEnd()
                                                           .toInstant())),
                                 event.getLocation(),
-                                getUrl(event.getId()),
+                                getUrl(event),
                                 getConferenceUrl(event, readConferences),
                                 event.isAllDay(),
                                 eventAttendees,
@@ -1794,6 +1795,34 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     }
   }
 
+  /**
+   * The link that opens an event in the agenda. A date of a series without a
+   * row of its own has no id, so its link names the series and the date; any
+   * other event is opened by its id. A series found by a search opens at the
+   * date the search shows.
+   *
+   * @param event a single event, a series, a date of a series, or a search
+   *          result
+   * @return the absolute link
+   * @throws ObjectNotFoundException when no link can be built for the event
+   */
+  private String getUrl(Event event) throws ObjectNotFoundException {
+    if (event instanceof EventSearchResult result && result.getShownDate() != null) {
+      return getUrl(result.getShownDate());
+    } else if (!isComputedOccurrence(event)) {
+      return getUrl(event.getId());
+    } else if (event.getOccurrence() == null || event.getOccurrence().getId() == null) {
+      return getUrl(event.getParentId());
+    } else {
+      return NotificationUtils.getEventURL(event, event.getOccurrence().getId());
+    }
+  }
+
+  /**
+   * @param eventId the id of a stored event
+   * @return its absolute permanent link
+   * @throws ObjectNotFoundException when no link can be built for the event
+   */
   private String getUrl(long eventId) throws ObjectNotFoundException {
     return "%s%s".formatted(CommonsUtils.getCurrentDomain(),
                             permanentLinkService.getLink(new PermanentLinkObject(AgendaEventPermanentLinkPlugin.OBJECT_TYPE,
@@ -1933,9 +1962,11 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * Maps one event of a clash to its wire shape.
    * <p>
    * A materialised occurrence of a recurring series carries no id of its own,
-   * so the id published here — and the one the permanent link is built from —
-   * is the series', and the occurrence is identified by its date. That pair is
-   * exactly what the write tools that act on a single occurrence expect.
+   * so the id published here is the series', and the occurrence is identified
+   * by its date. That pair is exactly what the write tools that act on a single
+   * occurrence expect. The link opens that date. An occurrence with a row of its
+   * own is named by that row's id alone, as the other tools list it: the write
+   * tools read an occurrence date as one of the series they are given.
    *
    * @param conflictEvent one event of a clash, with the caller's answer to it
    * @return the model handed to the caller
@@ -1943,19 +1974,18 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   @SneakyThrows
   private ScheduleConflictEventModel toScheduleConflictEventModel(ScheduleConflictEvent conflictEvent) {
     Event event = conflictEvent.getEvent();
-    long eventId = isComputedOccurrence(event) ? event.getParentId() : event.getId();
-    return new ScheduleConflictEventModel(eventId,
-                                          event.getOccurrence() == null
-                                              || event.getOccurrence().getId() == null ?
-                                                                                       null :
-                                                                                       formatDate(Date.from(event.getOccurrence()
-                                                                                                                 .getId()
-                                                                                                                 .toInstant())),
+    boolean computed = isComputedOccurrence(event);
+    return new ScheduleConflictEventModel(computed ? event.getParentId() : event.getId(),
+                                          computed && event.getOccurrence() != null && event.getOccurrence().getId() != null ?
+                                                                                                                             formatDate(Date.from(event.getOccurrence()
+                                                                                                                                                       .getId()
+                                                                                                                                                       .toInstant())) :
+                                                                                                                             null,
                                           event.getSummary(),
                                           formatDate(Date.from(event.getStart().toInstant())),
                                           formatDate(Date.from(event.getEnd().toInstant())),
                                           event.isAllDay(),
-                                          getUrl(eventId),
+                                          getUrl(event),
                                           getCalendarSpaceId(event.getCalendarId()),
                                           conflictEvent.isCreatedByUser(),
                                           conflictEvent.getResponse());

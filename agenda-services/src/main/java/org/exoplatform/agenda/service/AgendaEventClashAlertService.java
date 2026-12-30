@@ -679,24 +679,32 @@ public class AgendaEventClashAlertService {
     clash.put("title", StringUtils.defaultString(event.getSummary()));
     clash.put("start", event.getStart().toInstant().toString());
     clash.put("end", event.getEnd().toInstant().toString());
-    clash.put("link", eventPath(event.getId() > 0 ? event.getId() : event.getParentId()));
+    clash.put("link", eventPath(event));
     clash.put("otherTitle", StringUtils.defaultString(other.getSummary()));
     clash.put("otherStart", other.getStart().toInstant().toString());
     clash.put("otherEnd", other.getEnd().toInstant().toString());
-    clash.put("otherLink", eventPath(other.getId() > 0 ? other.getId() : other.getParentId()));
+    clash.put("otherLink", eventPath(other));
     return clash;
   }
 
   /**
-   * @param eventId a meeting
+   * @param event a meeting, or a date of a series
    * @return its path on the site, with no domain: the alert's card opens it on
    *         the host the user reached it by, and the mail and the digest make
-   *         it absolute
+   *         it absolute. A date of a series, with a row of its own or not, is
+   *         named by its series and the date, as its key is: the same path
+   *         opens it once a row is stored
    */
-  private static String eventPath(long eventId) {
-    Event event = new Event();
-    event.setId(eventId);
-    return NotificationUtils.getWebEventURL(event, null);
+  static String eventPath(Event event) {
+    ZonedDateTime occurrenceId = event.getOccurrence() == null ? null : event.getOccurrence().getId();
+    if (event.getParentId() > 0 && occurrenceId != null) {
+      return NotificationUtils.getWebEventURL(event, dateOf(event, occurrenceId));
+    } else if (event.getId() > 0) {
+      return NotificationUtils.getWebEventURL(event, null);
+    }
+    Event series = new Event();
+    series.setId(event.getParentId());
+    return NotificationUtils.getWebEventURL(series, null);
   }
 
   /**

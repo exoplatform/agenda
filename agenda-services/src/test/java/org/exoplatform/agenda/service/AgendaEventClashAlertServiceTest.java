@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -96,12 +97,14 @@ class AgendaEventClashAlertServiceTest {
 
   private MockedStatic<NotificationUtils>   notificationUtils;
 
-  /** Links an event by its id, without a portal. */
+  /** Links an event by its id, or a date by its series and itself, without a portal. */
   @BeforeEach
   void linkWithoutAPortal() {
     notificationUtils = mockStatic(NotificationUtils.class);
     notificationUtils.when(() -> NotificationUtils.getWebEventURL(any(), isNull()))
                      .thenAnswer(invocation -> "/portal/dw/agenda?eventId=" + ((Event) invocation.getArgument(0)).getId());
+    notificationUtils.when(() -> NotificationUtils.getWebEventURL(any(), notNull()))
+                     .thenAnswer(invocation -> dateLink(((Event) invocation.getArgument(0)).getParentId(), invocation.getArgument(1)));
   }
 
   /** Takes the stub away. */
@@ -395,7 +398,7 @@ class AgendaEventClashAlertServiceTest {
    * date's key, its list retires the others, and one more list retires an
    * alert kept under its row's id. No map names another date. Mutants: a date
    * skipped, the key read from the row's id or from its new start, the row's
-   * list left out.
+   * list left out, the date linked by its row or by its new start.
    *
    * @throws Exception never: the services declare it
    */
@@ -417,7 +420,8 @@ class AgendaEventClashAlertServiceTest {
 
     List<Map<String, String>> broadcasts = broadcasts(3);
     assertEquals("event:10|" + dateKey, broadcasts.get(0).get("item"));
-    assertEquals("/portal/dw/agenda?eventId=20", broadcasts.get(0).get("link"));
+    assertEquals(dateLink(5L, formerStart), broadcasts.get(0).get("link"));
+    assertEquals("/portal/dw/agenda?eventId=10", broadcasts.get(0).get("otherLink"));
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", dateKey, "keep", "event:10|" + dateKey), broadcasts.get(1));
     assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(2));
   }
@@ -508,6 +512,7 @@ class AgendaEventClashAlertServiceTest {
 
     assertEquals(List.of(other), service.clashingMeetings(moved, 1L));
     assertEquals("event:7@" + START.plusHours(1).toEpochSecond(), AgendaEventClashAlertService.eventKey(other));
+    assertEquals(dateLink(7L, START.plusHours(1)), AgendaEventClashAlertService.eventPath(other));
   }
 
   /**
@@ -699,6 +704,8 @@ class AgendaEventClashAlertServiceTest {
 
     assertEquals("event:5@" + midnight.toEpochSecond(), AgendaEventClashAlertService.eventKey(computed));
     assertEquals(AgendaEventClashAlertService.eventKey(computed), AgendaEventClashAlertService.eventKey(stored));
+    assertEquals(dateLink(5L, midnight), AgendaEventClashAlertService.eventPath(computed));
+    assertEquals(dateLink(5L, midnight), AgendaEventClashAlertService.eventPath(stored));
 
     Event madeAllDay = date(21L, midnight.plusHours(10), midnight, midnight.plusDays(1), "Weekly");
     madeAllDay.setAllDay(true);
@@ -770,6 +777,15 @@ class AgendaEventClashAlertServiceTest {
     date.setParentId(5L);
     date.setOccurrence(new EventOccurrence(occurrenceId));
     return date;
+  }
+
+  /**
+   * @param seriesId a series
+   * @param date one of its dates
+   * @return the link that opens it, as the stub builds it
+   */
+  private static String dateLink(long seriesId, ZonedDateTime date) {
+    return "/portal/dw/agenda?parentId=" + seriesId + "&occurrenceId=" + date.toInstant();
   }
 
   /**
