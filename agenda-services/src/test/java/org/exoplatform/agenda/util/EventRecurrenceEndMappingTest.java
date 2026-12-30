@@ -20,7 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.TimeZone;
 
@@ -134,6 +136,29 @@ class EventRecurrenceEndMappingTest {
     } finally {
       TimeZone.setDefault(defaultZone);
     }
+  }
+
+  /**
+   * A series repeated a number of times is stored as ending with its last date,
+   * whatever its rhythm (EXO-98660): one repeated every few hours, minutes or
+   * seconds was stored as ending with its first. Mutants: a rhythm left out of
+   * the count; the interval left out of it.
+   *
+   * @param frequency the rhythm
+   * @param interval how many units between two dates
+   * @param lastEnd the end of the fifth date
+   */
+  @ParameterizedTest
+  @CsvSource({ "SECONDLY,3600,2026-10-01T15:00", "MINUTELY,90,2026-10-01T17:00", "HOURLY,1,2026-10-01T15:00",
+      "HOURLY,6,2026-10-02T11:00", "DAILY,1,2026-10-05T11:00", "WEEKLY,2,2026-11-26T11:00" })
+  void aSeriesRepeatedANumberOfTimesEndsWithItsLastDate(EventRecurrenceFrequency frequency, int interval, LocalDateTime lastEnd) {
+    Event series = series(ZoneId.of("UTC"));
+    series.getRecurrence().setFrequency(frequency);
+    series.getRecurrence().setInterval(interval);
+    series.getRecurrence().setUntil(null);
+    series.getRecurrence().setCount(5);
+
+    assertEquals(lastEnd.toInstant(ZoneOffset.UTC), EntityMapper.toEntity(series).getEndDate().toInstant());
   }
 
   private Event series(ZoneId zoneId) {
