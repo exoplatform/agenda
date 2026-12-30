@@ -24,6 +24,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 
 import java.lang.reflect.Field;
@@ -45,6 +46,7 @@ import java.util.function.Consumer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import org.exoplatform.agenda.constant.AgendaEventModificationType;
@@ -52,6 +54,8 @@ import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventRecurrenceType;
 import org.exoplatform.agenda.constant.ReminderPeriodType;
+import org.exoplatform.agenda.exception.AgendaException;
+import org.exoplatform.agenda.exception.AgendaExceptionType;
 import org.exoplatform.agenda.exception.CapacityBelowAcceptedException;
 import org.exoplatform.agenda.model.AgendaEventModification;
 import org.exoplatform.agenda.model.Event;
@@ -1831,6 +1835,39 @@ public class AgendaEventSplitTest extends BaseAgendaEventTest {
                                              .stream()
                                              .map(EventConference::getUrl)
                                              .toList());
+  }
+
+  /**
+   * A split gives the series it shortens an end, up to which its dates are
+   * computed: one that would end it above the limit is refused before the
+   * split date is searched and before anything is written.
+   *
+   * @throws Exception when a write fails
+   */
+  @Test
+  public void aSplitThatWouldEndTheSeriesAboveTheLimitIsRefused() throws Exception {
+    Event series = series(0, 0);
+    List<ZonedDateTime> dates = dates(series);
+    // A daily series without an end: 6,000 dates before the split date
+    ZonedDateTime splitFrom = dates.get(0).plusDays(6000);
+
+    try (MockedStatic<Utils> utils = Mockito.mockStatic(Utils.class, Mockito.CALLS_REAL_METHODS)) {
+      List<RecordedStatement> statements = record(() -> {
+        AgendaException refusal = assertThrows(AgendaException.class, () -> split(series, splitFrom));
+        assertEquals(AgendaExceptionType.EVENT_RECURRENCE_TOO_MANY_DATES, refusal.getAgendaExceptionType());
+      });
+      // Nothing computes the dates up to the split date
+      LocalDate farAhead = dates.get(0).toLocalDate().plusDays(5000);
+      utils.verify(() -> Utils.getOccurrences(any(), any(), argThat((LocalDate to) -> to.isAfter(farAhead)), anyInt()),
+                   Mockito.never());
+      assertNoWrite("split above the limit", statements);
+    }
+    assertEquals(dates, dates(agendaEventService.getEventById(series.getId())));
+    assertNull(agendaEventService.getEventById(series.getId()).getRecurrence().getUntil());
+
+    // A nearer split ends the series
+    split(series, dates.get(10));
+    assertEquals(dates.subList(0, 10), dates(agendaEventService.getEventById(series.getId())));
   }
 
   private static EventConference conference(String url) {

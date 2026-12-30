@@ -17,6 +17,8 @@
 package org.exoplatform.agenda.util;
 
 import static org.junit.Assert.assertEquals;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -28,6 +30,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import org.junit.Test;
+import org.mockito.MockedStatic;
 
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.model.Event;
@@ -147,7 +150,11 @@ public class UtilsOccurrenceIdTest {
                                    .filter(day -> day.getDayOfWeek() == DayOfWeek.MONDAY || day.getDayOfWeek() == DayOfWeek.FRIDAY)
                                    .filter(day -> ChronoUnit.WEEKS.between(first, day) % 2 == 0)
                                    .toList();
-    assertEquals(expected, Utils.getOccurrenceIds(series, from, to).stream().map(ZonedDateTime::toLocalDate).toList());
+    try (MockedStatic<Utils> utils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+      assertEquals(expected, Utils.getOccurrenceIds(series, from, to).stream().map(ZonedDateTime::toLocalDate).toList());
+      // The dates are walked by the rule without a count
+      utils.verify(() -> Utils.getWalkedRecur(recurrence, zone));
+    }
 
     // A count is walked as it is stored
     recurrence.setCount(3);

@@ -1875,14 +1875,22 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    *         once
    * @throws IllegalArgumentException when it designates no date of the
    *           series, or its first one, which a whole-series change covers
+   * @throws AgendaException when the series, ended before that date, is
+   *           refused as a save of it would be
    */
-  private ZonedDateTime splitDateOf(Event series, ZonedDateTime splitFrom) {
+  private ZonedDateTime splitDateOf(Event series, ZonedDateTime splitFrom) throws AgendaException {
     ZoneId zone = series.getTimeZoneId() == null ? ZoneOffset.UTC : series.getTimeZoneId();
     ZonedDateTime occurrenceId = Utils.getOccurrenceId(series.isAllDay(), splitFrom, zone);
     LocalDate day = Utils.getSeriesDate(series, occurrenceId);
     ZonedDateTime firstDate = new SeriesDates(series,
                                               () -> agendaEventStorage.getExceptionalOccurrences(series.getId()),
                                               ZonedDateTime.now(ZoneOffset.UTC)).firstDate();
+    // The split gives the series it shortens an end, up to which its dates are
+    // computed: that series is checked as a save of it, before the date is
+    // searched among its dates, which walks them up to there
+    if (day.isAfter(Utils.getSeriesDate(series, firstDate))) {
+      RecurrenceRules.checkComputable(shortenedSeries(series, occurrenceId));
+    }
     return Utils.getOccurrences(series, day.minusDays(1), day.plusDays(1), 0)
                 .stream()
                 .map(occurrence -> occurrence.getOccurrence().getId())
@@ -2267,18 +2275,27 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   }
 
   /**
-   * Ends a split series the day before its continuation starts, in its own
-   * zone: its count goes, the count winning over the end, and the rows of
-   * its attendees end at the split date. The change is published as an
-   * update of the series.
+   * A series as a split from a date on ends it: the day before that date, in
+   * its own zone, and without its count, which would win over the end.
    */
-  private void shortenSeries(Event series, ZonedDateTime splitFrom, long userIdentityId) {
+  private static Event shortenedSeries(Event series, ZonedDateTime splitFrom) {
     Event shortened = series.clone();
     EventRecurrence recurrence = series.getRecurrence().clone();
     recurrence.setCount(0);
     recurrence.setUntil(Utils.getSeriesDate(series, splitFrom).minusDays(1));
     recurrence.setRrule(Utils.getICalendarRecur(recurrence, series.getTimeZoneId()).toString());
     shortened.setRecurrence(recurrence);
+    return shortened;
+  }
+
+  /**
+   * Ends a split series the day before its continuation starts, in its own
+   * zone: its count goes, the count winning over the end, and the rows of
+   * its attendees end at the split date. The change is published as an
+   * update of the series.
+   */
+  private void shortenSeries(Event series, ZonedDateTime splitFrom, long userIdentityId) {
+    Event shortened = shortenedSeries(series, splitFrom);
     shortened.setModifierId(userIdentityId);
     shortened.setUpdated(ZonedDateTime.now());
 
