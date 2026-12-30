@@ -4368,11 +4368,20 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     }
 
     List<Long> attendeeIds = Utils.getCalendarOwnersOfUser(spaceService, identityManager, userIdentity);
-    List<Long> calenderIds = getUserCalenders(userIdentity);
+    // Named owners select the events by themselves: the calendars are read when none is named
+    List<Long> calendarIds = null;
+    if (CollectionUtils.isEmpty(ownerIds)) {
+      calendarIds = getPendingEventCalendars(userIdentityId, attendeeIds).stream()
+                                                                         .map(PendingEventCalendar::calendarId)
+                                                                         .toList();
+      if (calendarIds.isEmpty()) {
+        return Collections.emptyList();
+      }
+    }
     List<Long> eventIds = this.agendaEventStorage.getPendingEventIds(userIdentityId,
                                                                      ownerIds,
                                                                      attendeeIds,
-                                                                     calenderIds,
+                                                                     calendarIds,
                                                                      offset,
                                                                      limit);
     return computeEventsProperties(eventIds, null, null, userTimeZone, true, limit, userIdentity, null, null, attendeesByEventId);
@@ -4394,8 +4403,11 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       }
     }
     List<Long> attendeeIds = Utils.getCalendarOwnersOfUser(spaceService, identityManager, userIdentity);
-    List<Long> calenderIds = getUserCalenders(userIdentity);
-    return this.agendaEventStorage.countPendingEvents(userIdentityId, ownerIds, attendeeIds, calenderIds);
+    if (CollectionUtils.isEmpty(ownerIds)) {
+      // Each event is in one calendar: the sum of the calendars' numbers
+      return getPendingEventCalendars(userIdentityId, attendeeIds).stream().mapToLong(PendingEventCalendar::eventCount).sum();
+    }
+    return this.agendaEventStorage.countPendingEvents(userIdentityId, ownerIds, attendeeIds);
   }
 
   @Override
@@ -4695,15 +4707,36 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     return events;
   }
 
-  private List<Long> getUserCalenders(Identity userIdentity) throws Exception {
-    List<Long> calenderIds = this.agendaEventStorage.getUserEventCalenderIds(Long.parseLong(userIdentity.getId()));
-    calenderIds.addAll(this.agendaCalendarService.getCalendars(0,
-                                                               this.agendaCalendarService.countCalendars(userIdentity.getRemoteId()),
-                                                               userIdentity.getRemoteId())
-                                                 .stream()
-                                                 .map(Calendar::getId)
-                                                 .toList());
-    return filterUserCalenders(calenderIds);
+  /**
+   * The calendars whose pending events are counted and listed for a user, when
+   * no owner is named: the calendars of the user and of their spaces, subscribed
+   * ones left out, and any other calendar holding an event the user is
+   * themselves an attendee of.
+   *
+   * @param userIdentityId identity identifier of the user
+   * @param attendeeIds identity identifiers of the user and of their spaces
+   * @return the calendars holding pending events, with their number
+   */
+  private List<PendingEventCalendar> getPendingEventCalendars(long userIdentityId, List<Long> attendeeIds) {
+    List<PendingEventCalendar> pendingCalendars = this.agendaEventStorage.getPendingEventCalendars(userIdentityId, attendeeIds);
+    List<Long> calendarIds = new ArrayList<>();
+    List<Long> otherCalendarIds = new ArrayList<>();
+    for (PendingEventCalendar pendingCalendar : pendingCalendars) {
+      // A pending event the user is invited to by name is itself an event they attend
+      if (pendingCalendar.userInvited()
+          || (!pendingCalendar.subscription() && attendeeIds.contains(pendingCalendar.ownerId()))) {
+        calendarIds.add(pendingCalendar.calendarId());
+      } else {
+        otherCalendarIds.add(pendingCalendar.calendarId());
+      }
+    }
+    if (!otherCalendarIds.isEmpty()) {
+      calendarIds.addAll(this.agendaEventStorage.getAttendedCalendarIds(userIdentityId, otherCalendarIds));
+    }
+    List<Long> userCalendarIds = filterUserCalenders(calendarIds);
+    return pendingCalendars.stream()
+                           .filter(pendingCalendar -> userCalendarIds.contains(pendingCalendar.calendarId()))
+                           .toList();
   }
 
   private List<Long> filterUserCalenders(List<Long> calendersIds) {

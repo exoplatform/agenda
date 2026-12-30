@@ -219,7 +219,7 @@ public class AgendaEventRestListReadsTest extends BaseAgendaEventTest {
     maskedId = datePoll(0).getId();
     datePoll(1);
     actAs(testuser2Identity);
-    Map<String, Long> fewReads = reads(() -> rest.getDatePolls(null, 0, 100, null, null, "UTC", "attendees,conferences"));
+    Map<String, Long> fewReads = reads(() -> rest.getDatePolls(null, 0, 100, null, null, "UTC", "attendees,conferences", false));
 
     actAs(testuser1Identity);
     datePoll(2);
@@ -227,10 +227,10 @@ public class AgendaEventRestListReadsTest extends BaseAgendaEventTest {
     datePoll(4);
     actAs(testuser2Identity);
 
-    assertEquals(fewReads, reads(() -> rest.getDatePolls(null, 0, 100, null, null, "UTC", "attendees,conferences")));
+    assertEquals(fewReads, reads(() -> rest.getDatePolls(null, 0, 100, null, null, "UTC", "attendees,conferences", false)));
     for (String expand : List.of("attendees,conferences", "dateOptions,response")) {
       clearInvocations(attendeeService, conferenceService, remoteEventService);
-      List<EventEntity> answered = listed(rest.getDatePolls(null, 0, 100, null, null, "UTC", expand));
+      List<EventEntity> answered = listed(rest.getDatePolls(null, 0, 100, null, null, "UTC", expand, false));
       assertNoReadEventByEvent();
       verify(attendeeService, never()).getEventAttendeesByEventIds(any());
 
@@ -241,7 +241,7 @@ public class AgendaEventRestListReadsTest extends BaseAgendaEventTest {
       assertEquals(5, answered.size());
     }
     clearInvocations(conferenceService);
-    List<EventEntity> answered = listed(rest.getDatePolls(null, 0, 100, null, null, "UTC", "attendees,conferences"));
+    List<EventEntity> answered = listed(rest.getDatePolls(null, 0, 100, null, null, "UTC", "attendees,conferences", false));
     assertConferencesReadForTheShownEventsOnly(answered);
     assertMaskedShowsNothing(answered);
   }

@@ -99,18 +99,16 @@ public class AgendaEventStorage {
 
   public long countPendingEvents(Long userIdentityId,
                                  List<Long> ownerIds,
-                                 List<Long> attendeeIds,
-                                 List<Long> calenderIds) {
-    Date now = getNowDate();
-    if (ownerIds == null || ownerIds.isEmpty()) {
-      return this.eventDAO.countPendingEvents(userIdentityId, attendeeIds, calenderIds, now);
-    } else {
-      return this.eventDAO.countPendingEventsByOwnerIds(userIdentityId, ownerIds, attendeeIds, now);
-    }
+                                 List<Long> attendeeIds) {
+    return this.eventDAO.countPendingEventsByOwnerIds(userIdentityId, ownerIds, attendeeIds, getNowDate());
   }
 
-  public List<Long> getUserEventCalenderIds(Long userIdentityId) {
-    return this.eventDAO.getUserEventCalenderIds(userIdentityId);
+  public List<PendingEventCalendar> getPendingEventCalendars(Long userIdentityId, List<Long> attendeeIds) {
+    return this.eventDAO.getPendingEventCalendars(userIdentityId, attendeeIds, getNowDate());
+  }
+
+  public List<Long> getAttendedCalendarIds(Long userIdentityId, List<Long> calendarIds) {
+    return this.eventDAO.getAttendedCalendarIds(userIdentityId, calendarIds);
   }
 
   public List<Long> getEventDatePollIds(Long userIdentityId,

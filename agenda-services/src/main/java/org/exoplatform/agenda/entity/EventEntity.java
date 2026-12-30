@@ -120,11 +120,22 @@ import jakarta.persistence.Table;
         + " )"
         + " ORDER BY ev.updatedDate DESC"
 )
+// The pending events of a user counted by calendar, in the conditions of
+// getPendingEventIds: those waiting for the answer of the user or of one of
+// their spaces (:attendeeIds) and not answered by the user. The last column is 1
+// when the user is themselves invited to one of them. The join on the user's
+// answered rows, kept when it finds none, leaves the answered events out: the
+// identity, never null in a row and set by the join condition, tells that none
+// was found, which lets PostgreSQL plan an anti join. The service chooses which
+// of these calendars count.
 @NamedQuery(
-    name = "AgendaEvent.countPendingEvents",
-    query = "SELECT count(DISTINCT ev.id) FROM AgendaEvent ev"
+    name = "AgendaEvent.getPendingEventCalendars",
+    query = "SELECT cal.id, cal.ownerId, cal.isSubscription, COUNT(DISTINCT ev.id),"
+        + " MAX(CASE WHEN att.identityId = :userIdentityId THEN 1 ELSE 0 END)"
+        + " FROM AgendaEvent ev"
         + " INNER JOIN ev.attendees att"
         + " INNER JOIN ev.calendar cal"
+        + " LEFT JOIN ev.attendees att2 ON att2.identityId = :userIdentityId AND att2.response != :response"
         + " WHERE ev.status = :status"
         + " AND (ev.endDate IS NULL OR ev.endDate > :date)"
         + " AND ("
@@ -133,13 +144,16 @@ import jakarta.persistence.Table;
         + " )"
         + " AND att.identityId IN (:attendeeIds)"
         + " AND att.response = :response"
-        + " AND cal.id IN (:calenderIds)"
-        + " AND NOT EXISTS("
-        + "   SELECT att2.id FROM AgendaEventAttendee att2"
-        + "   WHERE att2.event.id = ev.id"
-        + "         AND att2.identityId = :userIdentityId"
-        + "         AND att2.response != :response"
-        + " )"
+        + " AND att2.identityId IS NULL"
+        + " GROUP BY cal.id, cal.ownerId, cal.isSubscription"
+)
+// Of the given calendars, those holding an event the user is an attendee of
+@NamedQuery(
+    name = "AgendaEvent.getAttendedCalendarIds",
+    query = "SELECT DISTINCT ev.calendar.id FROM AgendaEvent ev"
+        + " INNER JOIN ev.attendees att"
+        + " WHERE att.identityId = :userIdentityId"
+        + " AND ev.calendar.id IN (:calendarIds)"
 )
 @NamedQuery(
     name = "AgendaEvent.countPendingEventsByOwnerIds",
@@ -243,13 +257,6 @@ import jakarta.persistence.Table;
         + " AND (ev.endDate IS NULL OR ev.endDate > :date)"
         + " AND att.identityId IN (:attendeeIds)"
         + " AND cal.ownerId IN (:ownerIds)"
-)
-@NamedQuery(
-    name = "AgendaEvent.getUserEventCalenderIds",
-    query = "SELECT DISTINCT cal.id FROM AgendaEvent ev"
-        + " INNER JOIN ev.attendees att"
-        + " INNER JOIN ev.calendar cal"
-        + " WHERE att.identityId = :userIdentityId "
 )
 @NamedQuery(
     name = "AgendaEvent.moveCalendarEvents",
