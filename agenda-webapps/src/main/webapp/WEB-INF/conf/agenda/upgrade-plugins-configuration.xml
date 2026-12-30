@@ -101,5 +101,29 @@
         </value-param>
       </init-params>
     </component-plugin>
+    <component-plugin>
+      <name>ConnectorSettingsUpgradePlugin</name>
+      <set-method>addUpgradePlugin</set-method>
+      <type>org.exoplatform.agenda.upgrade.ConnectorSettingsUpgradePlugin</type>
+      <description>Encrypts the connectors' stored secrets and removes the list of connectors from the users' stored agenda settings</description>
+      <init-params>
+        <value-param>
+          <name>product.group.id</name>
+          <value>org.exoplatform.platform</value>
+        </value-param>
+        <value-param>
+          <name>plugin.execution.order</name>
+          <value>100</value>
+        </value-param>
+        <value-param>
+          <name>plugin.upgrade.execute.once</name>
+          <value>true</value>
+        </value-param>
+        <value-param>
+          <name>plugin.upgrade.async.execution</name>
+          <value>true</value>
+        </value-param>
+      </init-params>
+    </component-plugin>
   </external-component-plugins>
 </configuration>

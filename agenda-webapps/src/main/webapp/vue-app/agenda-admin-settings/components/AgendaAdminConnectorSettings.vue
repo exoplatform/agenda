@@ -128,7 +128,7 @@ export default {
           const connectorObj = this.settings.remoteProviders.find(connectorSettings => connectorSettings.name === connector.name);
           connector.enabled = connectorObj && connectorObj.enabled || false;
           connector.apiKey = connectorObj && connectorObj.apiKey || '';
-          connector.secretKey = connectorObj && connectorObj.secretKey || '';
+          connector.secretKeyStored = !!(connectorObj && connectorObj.secretKeyStored);
           connector.loading = false;
         });
       } else {

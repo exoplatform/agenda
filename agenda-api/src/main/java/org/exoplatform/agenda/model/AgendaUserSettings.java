@@ -238,7 +238,7 @@ public class AgendaUserSettings implements Cloneable {
       new JsonParserImpl().parse(new ByteArrayInputStream(value.getBytes()), jsonDefaultHandler);
       return ObjectBuilder.createObject(AgendaUserSettings.class, jsonDefaultHandler.getJsonObject());
     } catch (JsonException e) {
-      throw new IllegalStateException("Error creating object from string : " + value, e);
+      throw new IllegalStateException("Error creating object from string", e);
     }
   }
 
