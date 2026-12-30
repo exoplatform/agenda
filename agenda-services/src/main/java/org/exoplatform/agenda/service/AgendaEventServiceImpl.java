@@ -63,7 +63,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   private static final int MAX_REFUSED_DATES = 20;
 
   /**
-   * How many more times a search reads the index to complete its first page.
+   * How many more pages of the index a search reads to complete its first one.
    */
   private static final int MAX_COMPLETING_READS = 3;
 
@@ -4380,13 +4380,14 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     filter.setSharedCalendarIds(sharedCalendarIds);
 
     List<EventSearchResult> found = agendaSearchConnector.search(filter);
-    List<EventSearchResult> results = showNextDates(found, filter);
+    List<EventSearchResult> results = new ArrayList<>();
+    showNextDates(found, filter, results);
     // A page shorter than its limit reads as the last one: the first page is
-    // completed for the series left out of it
+    // completed for the series left out of it, from whole pages of the index,
+    // since several in a row may be left out too
     int offset = filter.getLimit();
     boolean lastPage = filter.getOffset() > 0 || found.size() < filter.getLimit();
     for (int read = 0; read < MAX_COMPLETING_READS && !lastPage && results.size() < filter.getLimit(); read++) {
-      int missing = filter.getLimit() - results.size();
       AgendaEventSearchFilter next = new AgendaEventSearchFilter(filter.getCurrentUserId(),
                                                                  filter.getUserTimeZone(),
                                                                  filter.getTerm(),
@@ -4394,28 +4395,36 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                  filter.getSortFiled(),
                                                                  filter.getSortDirection(),
                                                                  offset,
-                                                                 missing);
+                                                                 filter.getLimit());
       next.setSharedCalendarIds(sharedCalendarIds);
       found = agendaSearchConnector.search(next);
-      Set<Long> shownIds = results.stream().map(EventSearchResult::getId).collect(Collectors.toSet());
-      showNextDates(found, filter).stream().filter(event -> !shownIds.contains(event.getId())).forEach(results::add);
-      offset += missing;
-      lastPage = found.isEmpty();
+      showNextDates(found, filter, results);
+      offset += filter.getLimit();
+      lastPage = found.size() < filter.getLimit();
     }
     return results;
   }
 
   /**
+   * Adds what the index found to the results, as their reader may see it, each
+   * series at its next date, without the series that have none to show nor a
+   * meeting already there. Stops at the search's limit: what follows isn't read.
+   *
    * @param found what the index found
    * @param filter the search
-   * @return the same results as their reader may see them, each series at its
-   *         next date, without the series that have none to show
+   * @param results the results so far, which get the new ones
    */
-  private List<EventSearchResult> showNextDates(List<EventSearchResult> found, AgendaEventSearchFilter filter) {
-    return found.stream()
-                .map(event -> maskSearchResult(event, filter.getSharedCalendarIds(), filter.getCurrentUserId()))
-                .filter(event -> !event.isRecurrent() || showNextDate(event, filter))
-                .collect(Collectors.toCollection(ArrayList::new));
+  private void showNextDates(List<EventSearchResult> found, AgendaEventSearchFilter filter, List<EventSearchResult> results) {
+    Set<Long> shownIds = results.stream().map(EventSearchResult::getId).collect(Collectors.toSet());
+    for (EventSearchResult hit : found) {
+      if (filter.getLimit() > 0 && results.size() >= filter.getLimit()) {
+        return;
+      }
+      EventSearchResult event = maskSearchResult(hit, filter.getSharedCalendarIds(), filter.getCurrentUserId());
+      if (!shownIds.contains(event.getId()) && (!event.isRecurrent() || showNextDate(event, filter))) {
+        results.add(event);
+      }
+    }
   }
 
   /**

@@ -2022,8 +2022,36 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     assertEquals(3, searchingEventService.search(filterOf(organiserId, null, 10)).size());
 
     // An index that gives a meeting again: it is told once
-    doReturn(index.subList(0, 2), index.subList(1, 2), index.subList(2, 3)).when(searchConnector).search(any());
+    doReturn(index.subList(0, 2), index.subList(1, 3)).when(searchConnector).search(any());
     assertEquals(List.of(index.get(1).getId(), index.get(2).getId()),
+                 searchingEventService.search(filterOf(organiserId, null, 2)).stream().map(EventSearchResult::getId).toList());
+  }
+
+  /**
+   * Several series left out in a row don't leave the first page short: whole
+   * pages of the index are read, and no more than the page needs is shown.
+   * Mutants: only the missing count asked for; the limit passed.
+   *
+   * @throws Exception when an event can't be created or cancelled
+   */
+  @Test
+  public void aSearchCompletesItsFirstPagePastSeveralSeriesLeftOut() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event cancelled = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    for (ZonedDateTime date : occurrenceIds(cancelled.getId())) {
+      cancel(cancelled, date, organiserId);
+    }
+    Event first = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    Event second = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    Event third = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    List<Event> index = List.of(cancelled, first, cancelled, cancelled, cancelled, cancelled, second, third);
+    when(searchConnector.search(any())).thenAnswer(invocation -> {
+      AgendaEventSearchFilter asked = invocation.getArgument(0);
+      return index.stream().skip(asked.getOffset()).limit(asked.getLimit()).map(AgendaEventMcpToolServicesTest::hit).toList();
+    });
+
+    assertEquals(List.of(first.getId(), second.getId()),
                  searchingEventService.search(filterOf(organiserId, null, 2)).stream().map(EventSearchResult::getId).toList());
   }
 
