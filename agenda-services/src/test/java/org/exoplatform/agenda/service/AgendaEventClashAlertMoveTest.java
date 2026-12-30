@@ -623,6 +623,32 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A meeting that isn't repeated, once cancelled, deletes the alert of an
+   * attendee who still has their row on it: one request asks for theirs, open
+   * or resolved.
+   * <p>
+   * Mutant: a cancelled meeting read as one that still stands.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testCancelledSingleMeetingDeletesTheAlert() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = tenOClock();
+    Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), moverId, attendeeId);
+    Event cancelled = createAcceptedMeeting("Meeting B", day, day.plusHours(1), moverId, attendeeId);
+    String item = itemOf(meeting, cancelled);
+    AgendaEventModification cancellation = change(cancelled, Map.of("status", List.of(EventStatus.CANCELLED.name())), moverId);
+    assertTrue("the attendee keeps their row",
+               agendaEventAttendeeService.getEventAttendees(cancelled.getId())
+                                         .getEventAttendees()
+                                         .stream()
+                                         .anyMatch(attendee -> attendee.getIdentityId() == attendeeId));
+    assertGone(settledAnswered(told(cancellation), item), item);
+  }
+
+  /**
    * A series that gives other days resolves the alert on a day it no longer
    * gives: the meeting is still the user's. So does one moved earlier with its
    * end, which is no sooner end, though the date is past it.
