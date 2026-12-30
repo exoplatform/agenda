@@ -19,8 +19,10 @@ package org.exoplatform.agenda.entity;
 import java.io.Serializable;
 
 import io.meeds.common.persistence.PortableSequence;
+import io.meeds.commons.utils.StringEncryptedConverter;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.NamedQuery;
@@ -48,7 +50,9 @@ public class RemoteProviderEntity implements Serializable {
   private String            apiKey;
 
   @Column(name = "SECRET_KEY")
+  @Convert(converter = StringEncryptedConverter.class)
   private String            secretKey;
+
   @Column(name = "ENABLED")
   private boolean           enabled;
 

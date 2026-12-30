@@ -33,7 +33,8 @@ public interface AgendaRemoteEventService {
   /**
    * Creates a new {@link RemoteProvider} for remote events
    * 
-   * @param remoteProvider remote provider for remote events
+   * @param remoteProvider remote provider for remote events. When it carries no
+   *          secret, the one stored for it is kept
    * @return created {@link RemoteProvider}
    */
   RemoteProvider saveRemoteProvider(RemoteProvider remoteProvider);
@@ -63,7 +64,8 @@ public interface AgendaRemoteEventService {
    *
    * @param remoteProviderName Remote provider name
    * @param secretKey Client Secret Key used in authorization flow to refresh access tokens qnd
-   *               allow users access remote connector API to retrieve and change events on their accounts
+   *               allow users access remote connector API to retrieve and change events on their accounts.
+   *               A blank value keeps the stored one
    * @return saved {@link RemoteProvider}
    */
   RemoteProvider saveRemoteProviderSecretKey(String remoteProviderName, String secretKey);

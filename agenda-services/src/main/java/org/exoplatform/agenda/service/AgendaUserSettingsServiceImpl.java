@@ -24,9 +24,9 @@ public class AgendaUserSettingsServiceImpl implements AgendaUserSettingsService 
 
   private static final String          AGENDA_USER_SETTINGS_PARAM_KEY = "agenda.user.settings";
 
-  private static final Scope           AGENDA_USER_SETTING_SCOPE      = Scope.APPLICATION.id("Agenda");
+  public static final Scope            AGENDA_USER_SETTING_SCOPE      = Scope.APPLICATION.id("Agenda");
 
-  private static final String          AGENDA_USER_SETTING_KEY        = "AgendaSettings";
+  public static final String           AGENDA_USER_SETTING_KEY        = "AgendaSettings";
 
   private static final String          EMBED_MAP_PROVIDER_KEY         = "embedMapProvider";
 
@@ -90,7 +90,7 @@ public class AgendaUserSettingsServiceImpl implements AgendaUserSettingsService 
     this.settingService.set(Context.USER.id(String.valueOf(userIdentityId)),
                             AGENDA_USER_SETTING_SCOPE,
                             AGENDA_USER_SETTING_KEY,
-                            SettingValue.create(agendaUserSettings.toString()));
+                            SettingValue.create(toStoredValue(agendaUserSettings)));
   }
 
   @Override
@@ -98,7 +98,10 @@ public class AgendaUserSettingsServiceImpl implements AgendaUserSettingsService 
     SettingValue<?> settingValue = this.settingService.get(Context.USER.id(String.valueOf(userIdentityId)),
                                                            AGENDA_USER_SETTING_SCOPE,
                                                            AGENDA_USER_SETTING_KEY);
-    List<RemoteProvider> remoteProviders = agendaRemoteEventService.getRemoteProviders();
+    List<RemoteProvider> remoteProviders = agendaRemoteEventService.getRemoteProviders()
+                                                                   .stream()
+                                                                   .map(RemoteProvider::withoutSecretKey)
+                                                                   .toList();
     AgendaUserSettings agendaUserSettings = null;
     if (settingValue == null || settingValue.getValue() == null || StringUtils.isBlank(settingValue.getValue().toString())) {
       agendaUserSettings = defaultUserSettings.clone();
@@ -158,6 +161,20 @@ public class AgendaUserSettingsServiceImpl implements AgendaUserSettingsService 
     AgendaUserSettings agendaUserSettings = getAgendaUserSettings(userIdentityId);
     agendaUserSettings.removeConnectedConnector(connectorName);
     saveAgendaUserSettings(userIdentityId, agendaUserSettings);
+  }
+
+  /**
+   * The stored settings don't hold the list of connectors: it is the platform's,
+   * added at each read.
+   */
+  private String toStoredValue(AgendaUserSettings agendaUserSettings) {
+    List<RemoteProvider> remoteProviders = agendaUserSettings.getRemoteProviders();
+    agendaUserSettings.setRemoteProviders(null);
+    try {
+      return agendaUserSettings.toString();
+    } finally {
+      agendaUserSettings.setRemoteProviders(remoteProviders);
+    }
   }
 
   @Override
