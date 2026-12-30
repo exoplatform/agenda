@@ -258,6 +258,10 @@ public class RestEntityBuilder {
                                                                                           true);
     eventSearchResultEntity.setExcerpts(eventSearchResult.getExcerpts());
     eventSearchResultEntity.setMasked(eventSearchResult.isMasked());
+    Event shownDate = eventSearchResult.getShownDate();
+    if (shownDate != null && shownDate.getOccurrence() != null) {
+      eventSearchResultEntity.setShownOccurrenceId(AgendaDateUtils.toRFC3339Date(shownDate.getOccurrence().getId()));
+    }
     return eventSearchResultEntity;
   }
 

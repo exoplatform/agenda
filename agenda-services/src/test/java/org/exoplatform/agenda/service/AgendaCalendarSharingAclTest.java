@@ -461,6 +461,59 @@ class AgendaCalendarSharingAclTest {
   }
 
   /**
+   * A series the sharee reads in full, whose next date alone is private, is
+   * found as busy time on that date: neither the date's title nor the words
+   * that matched are told. The owner reads the date's own title.
+   * Mutants: the texts of the series kept; the texts of the date shown.
+   */
+  @Test
+  void aSearchHitShownAtAPrivateDateIsMaskedForTheSharee() {
+    visibility = EventVisibility.DEFAULT;
+    ZonedDateTime next = series().getStart();
+    while (!next.isAfter(ZonedDateTime.now(ZoneOffset.UTC))) {
+      next = next.plusWeeks(1);
+    }
+    ZonedDateTime start = next;
+    when(eventStorage.getExceptionalOccurrences(SERIES)).thenAnswer(invocation -> List.of(privateDate(start)));
+    when(eventStorage.findExceptionalOccurrence(any(), any())).thenAnswer(invocation -> privateDate(start));
+    when(searchConnector.search(any())).thenAnswer(invocation -> {
+      EventSearchResult hit = hit();
+      hit.setId(SERIES);
+      hit.setSummary("Standup");
+      hit.setRecurrent(true);
+      return List.of(hit);
+    });
+
+    EventSearchResult forAlice = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
+    assertTrue(forAlice.isMasked());
+    assertNull(forAlice.getSummary());
+    assertNull(forAlice.getDescription());
+    assertNull(forAlice.getLocation());
+    assertTrue(forAlice.getExcerpts().isEmpty());
+    assertEquals(start.toInstant(), forAlice.getStart().toInstant(), "the time is what a masked date keeps");
+
+    EventSearchResult forOwner = eventService.search(new AgendaEventSearchFilter(OWNER, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
+    assertFalse(forOwner.isMasked());
+    assertEquals("Salary review", forOwner.getSummary());
+  }
+
+  /**
+   * @param start when it takes place, where the rule puts it
+   * @return the row of a date of the series, private and renamed alone
+   */
+  private Event privateDate(ZonedDateTime start) {
+    Event date = event();
+    date.setId(STORED_DATE);
+    date.setParentId(SERIES);
+    date.setSummary("Salary review");
+    date.setVisibility(EventVisibility.PRIVATE);
+    date.setStart(start);
+    date.setEnd(start.plusHours(1));
+    date.setOccurrence(new EventOccurrence(start));
+    return date;
+  }
+
+  /**
    * A reminder an editor set is not sent once the owner takes the edit level
    * back: the receiver's access is read again when the reminder goes out, and
    * a viewer reads a private event as busy time only. The owner's reminder on

@@ -35,6 +35,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.DayOfWeek;
 import java.time.ZoneId;
@@ -46,6 +47,7 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -71,6 +73,7 @@ import org.exoplatform.agenda.constant.EventVisibility;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
 import org.exoplatform.agenda.mcp.model.ScheduleConflictEventModel;
+import org.exoplatform.agenda.model.AgendaEventModification;
 import org.exoplatform.agenda.model.AvailabilityConflicts;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
@@ -1746,9 +1749,8 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
   /**
    * A series found by a search is linked at the date the search shows, its
-   * first one here, and the next one without a row once that date has its own.
-   * The result still gives the series' id. A single event keeps the link by
-   * its id.
+   * first one here, by the row of that date once it has its own. The result
+   * still gives the series' id. A single event keeps the link by its id.
    * Mutants: the link of the series; the series' first date whatever is shown.
    *
    * @throws Exception when an event can't be created or stored
@@ -1771,13 +1773,212 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     assertEquals(start.toInstant(), openedStart(found.get(0).getUrl(), Long.parseLong(testuser1Identity.getId())).toInstant());
     assertEquals(AGENDA_PAGE + "eventId=" + single.getId(), found.get(1).getUrl());
 
-    agendaEventService.saveEventExceptionalOccurrence(series.getId(), dates.get(0));
-    when(searchConnector.search(any())).thenReturn(List.of(hit(series)));
-    AgendaEventModel later = tool.searchAgendaEvents("eventSummary", null, null, null).get(0);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), dates.get(0));
+    AgendaEventModel later = searchSeries(series);
 
     assertEquals(series.getId(), later.getId());
-    assertEquals(dates.get(1).toInstant(), AgendaDateUtils.parseRFC3339ToZonedDateTime(later.getStart(), ZoneOffset.UTC).toInstant());
-    assertEquals(dateLink(series.getId(), dates.get(1)), later.getUrl());
+    assertEquals(start.toInstant(), startOf(later));
+    assertEquals(AGENDA_PAGE + "eventId=" + row.getId(), later.getUrl());
+  }
+
+  /**
+   * The next date of a series is the one a search shows, also when it was
+   * answered alone, with the user's answer to that date.
+   * Mutants: a date with a row skipped; the answer to the series.
+   *
+   * @throws Exception when an event can't be created, stored or answered
+   */
+  @Test
+  public void aSearchShowsTheNextDateAnsweredAlone() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser2Identity);
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    agendaEventAttendeeService.sendEventResponse(series.getId(), attendeeId, EventAttendeeResponse.ACCEPTED);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), occurrenceIds(series.getId()).get(0));
+    agendaEventAttendeeService.sendEventResponse(row.getId(), attendeeId, EventAttendeeResponse.DECLINED);
+
+    actAs(testuser2Identity);
+    AgendaEventModel found = searchSeries(series);
+
+    assertEquals(start.toInstant(), startOf(found));
+    assertEquals(AGENDA_PAGE + "eventId=" + row.getId(), found.getUrl());
+    assertEquals(EventAttendeeResponse.DECLINED, found.getUserAnswer());
+  }
+
+  /**
+   * The next date changed alone is shown with its own hour and title, and a
+   * date moved after the next one leaves its place to it.
+   * Mutants: a date with a row skipped; the dates taken in the order the
+   * series gives them, whatever their new hour.
+   *
+   * @throws Exception when an event can't be created, stored or changed
+   */
+  @Test
+  public void aSearchShowsTheNextDateChangedAloneAsItIsNow() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    List<ZonedDateTime> dates = occurrenceIds(series.getId());
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), dates.get(0));
+
+    move(row, start.plusHours(3), organiserId);
+    agendaEventService.updateEventFields(row.getId(), Map.of("summary", List.of("Changed alone")), false, false, organiserId);
+    AgendaEventModel changed = searchSeries(series);
+    assertEquals(start.plusHours(3).toInstant(), startOf(changed));
+    assertEquals("Changed alone", changed.getSummary());
+
+    move(row, start.plusDays(1).plusHours(3), organiserId);
+    AgendaEventModel next = searchSeries(series);
+    assertEquals(dates.get(1).toInstant(), startOf(next));
+    assertEquals(series.getSummary(), next.getSummary());
+  }
+
+  /**
+   * A cancelled date is not shown: the date after it is, and a series whose
+   * dates are all cancelled is not found.
+   * Mutants: a cancelled date shown; the last date shown when all are
+   * cancelled.
+   *
+   * @throws Exception when an event can't be created, stored or cancelled
+   */
+  @Test
+  public void aSearchNeverShowsACancelledDate() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    List<ZonedDateTime> dates = occurrenceIds(series.getId());
+
+    cancel(series, dates.get(0), organiserId);
+    assertEquals(dates.get(1).toInstant(), startOf(searchSeries(series)));
+
+    for (ZonedDateTime date : dates.subList(1, dates.size())) {
+      cancel(series, date, organiserId);
+    }
+    when(searchConnector.search(any())).thenReturn(List.of(hit(series)));
+    assertTrue(tool.searchAgendaEvents("eventSummary", null, null, null).isEmpty());
+  }
+
+  /**
+   * A date of today that is over leaves its place to the next one, and an
+   * ended series is shown at its last date, not at an earlier one.
+   * Mutants: the day read instead of the hour; the first date of an ended
+   * series.
+   *
+   * @throws Exception when an event can't be created
+   */
+  @Test
+  public void aSearchPassesADateThatIsOver() throws Exception {
+    ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC).withNano(0);
+    Event running = createSeries(now.minusMinutes(20), now.minusMinutes(10), false, ZoneOffset.UTC);
+    assertEquals(now.minusMinutes(20).plusDays(1).toInstant(), startOf(searchSeries(running)));
+
+    ZonedDateTime first = now.minusDays(40).withHour(9).withMinute(0).withSecond(0);
+    Event ended = createSeries(first, first.plusHours(1), false, ZoneOffset.UTC);
+    assertEquals(first.plusDays(2).toInstant(), startOf(searchSeries(ended)));
+  }
+
+  /**
+   * A weekly series as the agenda page stores it, with its day, whose hour
+   * falls on another day in UTC: its next date answered alone is shown.
+   * Mutants: a date with a row skipped; the row's day read in UTC.
+   *
+   * @throws Exception when an event can't be created or stored
+   */
+  @Test
+  public void aSearchShowsTheNextDateOfAWeeklySeriesStoredWithItsDay() throws Exception {
+    ZoneId tokyo = ZoneId.of("Asia/Tokyo");
+    ZonedDateTime start = ZonedDateTime.now(tokyo).plusDays(40).withHour(8).withMinute(30).withSecond(0).withNano(0);
+    Event weekly = newEventInstance(start, start.plusHours(1), false);
+    weekly.setTimeZoneId(tokyo);
+    weekly.getRecurrence().setType(EventRecurrenceType.WEEKLY);
+    weekly.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    weekly.getRecurrence().setByDay(List.of(start.getDayOfWeek().name().substring(0, 2)));
+    weekly.getRecurrence().setUntil(start.plusWeeks(3).toLocalDate());
+    weekly = createEvent(weekly, Long.parseLong(testuser1Identity.getId()));
+    Event row = agendaEventService.saveEventExceptionalOccurrence(weekly.getId(), start.withZoneSameInstant(ZoneOffset.UTC));
+
+    AgendaEventModel found = searchSeries(weekly);
+
+    assertEquals(start.toInstant(), startOf(found));
+    assertEquals(AGENDA_PAGE + "eventId=" + row.getId(), found.getUrl());
+  }
+
+  /**
+   * Someone taken out of the next date, renamed since, is shown the date after
+   * it, and nothing of the one that is not theirs any more.
+   * Mutants: the date shown without asking who reads it; the series left out
+   * at the first date refused.
+   *
+   * @throws Exception when an event can't be created, stored or changed
+   */
+  @Test
+  public void aSearchPassesADateItsReaderWasTakenOutOf() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity, testuser5Identity);
+    List<ZonedDateTime> dates = occurrenceIds(series.getId());
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), dates.get(0));
+    agendaEventService.updateEventFields(row.getId(), Map.of("summary", List.of("Without them")), false, false, organiserId);
+    agendaEventAttendeeService.saveEventAttendees(agendaEventService.getEventById(row.getId()),
+                                                  List.of(new EventAttendee(0, row.getId(), organiserId, EventAttendeeResponse.ACCEPTED)),
+                                                  organiserId,
+                                                  false,
+                                                  false,
+                                                  new AgendaEventModification(row.getId(), row.getCalendarId(), organiserId, new HashSet<>()));
+
+    actAs(testuser5Identity);
+    AgendaEventModel found = searchSeries(series);
+
+    assertEquals(dates.get(1).toInstant(), startOf(found));
+    assertEquals(series.getSummary(), found.getSummary());
+  }
+
+  /**
+   * @param series the one series the search's index finds
+   * @return what the tool gives of it to the current user
+   */
+  private AgendaEventModel searchSeries(Event series) {
+    when(searchConnector.search(any())).thenReturn(List.of(hit(series)));
+    List<AgendaEventModel> found = tool.searchAgendaEvents("eventSummary", null, null, null);
+    assertEquals(1, found.size());
+    return found.get(0);
+  }
+
+  /**
+   * @param event an event the tool gave
+   * @return when it starts
+   */
+  private static Instant startOf(AgendaEventModel event) {
+    return AgendaDateUtils.parseRFC3339ToZonedDateTime(event.getStart(), ZoneOffset.UTC).toInstant();
+  }
+
+  /**
+   * Moves the row of a date, for an hour.
+   *
+   * @param row the row
+   * @param start its new start
+   * @param modifierId who moves it
+   * @throws Exception when it can't be moved
+   */
+  private void move(Event row, ZonedDateTime start, long modifierId) throws Exception {
+    agendaEventService.updateEventFields(row.getId(),
+                                         Map.of("start", List.of(format(start)), "end", List.of(format(start.plusHours(1)))),
+                                         false,
+                                         false,
+                                         modifierId);
+  }
+
+  /**
+   * Cancels one date of a series, as the agenda page does.
+   *
+   * @param series the series
+   * @param date its date
+   * @param modifierId who cancels it
+   * @throws Exception when it can't be cancelled
+   */
+  private void cancel(Event series, ZonedDateTime date, long modifierId) throws Exception {
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), date);
+    agendaEventService.updateEventFields(row.getId(), Map.of("status", List.of("CANCELLED")), false, false, modifierId);
   }
 
   /**

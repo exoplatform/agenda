@@ -32,6 +32,7 @@ import org.exoplatform.agenda.entity.CalendarEntity;
 import org.exoplatform.agenda.entity.EventAttendeeEntity;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
+import org.exoplatform.agenda.model.EventOccurrence;
 import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.rest.model.EventEntity;
 import org.exoplatform.agenda.rest.model.EventSearchResultEntity;
@@ -146,6 +147,38 @@ class EventCapacityMappingTest {
                                                                         ZoneOffset.UTC);
 
     assertNull(payload.getCapacity());
+  }
+
+  /**
+   * A series found by a search says which of its dates it is shown at, for the
+   * page to open that date; a single event says none.
+   */
+  @Test
+  void aSearchResultSaysWhichDateItShows() {
+    EventSearchResult hit = new EventSearchResult();
+    hit.setId(7);
+    hit.setTimeZoneId(ZoneOffset.UTC);
+    hit.setStart(START);
+    hit.setEnd(START.plusHours(1));
+    assertNull(searchPayload(hit).getShownOccurrenceId());
+
+    Event shownDate = new Event();
+    shownDate.setOccurrence(new EventOccurrence(START.plusWeeks(1)));
+    hit.setShownDate(shownDate);
+    assertEquals(START.plusWeeks(1).toInstant(),
+                 AgendaDateUtils.parseRFC3339ToZonedDateTime(searchPayload(hit).getShownOccurrenceId(), ZoneOffset.UTC).toInstant());
+  }
+
+  /**
+   * @param hit a search result
+   * @return it as the REST service answers it
+   */
+  private static EventSearchResultEntity searchPayload(EventSearchResult hit) {
+    return RestEntityBuilder.fromSearchEvent(mock(AgendaCalendarService.class),
+                                             mock(AgendaEventService.class),
+                                             mock(IdentityManager.class),
+                                             hit,
+                                             ZoneOffset.UTC);
   }
 
   /**

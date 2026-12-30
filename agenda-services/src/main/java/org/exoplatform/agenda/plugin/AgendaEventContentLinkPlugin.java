@@ -117,10 +117,20 @@ public class AgendaEventContentLinkPlugin implements ContentLinkPlugin {
     } else {
       return new ContentLinkSearchResult(EXTENSION.getObjectType(),
                                          String.valueOf(event.getId()),
-                                         Jsoup.parse(event.getSummary()).text(),
+                                         Jsoup.parse(getLinkedTitle(event)).text(),
                                          EXTENSION.getIcon(),
                                          EXTENSION.isDrawer());
     }
+  }
+
+  /**
+   * @param event an event found by the search
+   * @return the title of what the link opens: a series keeps its own, whatever
+   *         the title of the date the search shows it at
+   */
+  private String getLinkedTitle(EventSearchResult event) {
+    String title = event.getShownDate() == null ? null : getContentTitle(String.valueOf(event.getId()), null);
+    return title == null ? event.getSummary() : title;
   }
 
   private long getUserIdentityId(String username) {

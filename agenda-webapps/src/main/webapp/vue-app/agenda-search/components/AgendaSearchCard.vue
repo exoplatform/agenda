@@ -85,7 +85,13 @@ export default {
   },
   computed: {
     eventUrl() {
-      return this.result && this.result.id && `${eXo.env.portal.context}/${eXo.env.portal.portalName}/agenda?eventId=${this.result.id}`;
+      if (!this.result?.id) {
+        return null;
+      }
+      const agendaUrl = `${eXo.env.portal.context}/${eXo.env.portal.portalName}/agenda`;
+      return this.result.shownOccurrenceId
+        ? `${agendaUrl}?parentId=${this.result.id}&occurrenceId=${encodeURIComponent(this.result.shownOccurrenceId)}`
+        : `${agendaUrl}?eventId=${this.result.id}`;
     },
     eventDescription() {
       return this.result && this.result.description;

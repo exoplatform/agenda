@@ -56,6 +56,12 @@ import static org.exoplatform.agenda.util.Utils.EVENT_METADATA_KEY;
 
 public class AgendaEventServiceImpl implements AgendaEventService {
 
+  /**
+   * How many dates of a series a search reads that its reader may not see,
+   * before it leaves the series out.
+   */
+  private static final int MAX_REFUSED_DATES = 20;
+
   private static final Log             LOG                                = ExoLogger.getLogger(AgendaEventServiceImpl.class);
 
   private static final String          CAPACITY_FIELD                     = "capacity";
@@ -4370,30 +4376,92 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     List<EventSearchResult> searchResults = agendaSearchConnector.search(filter);
     final ZoneId timeZone = filter.getUserTimeZone();
-    return searchResults.stream().map(event -> maskSearchResult(event, sharedCalendarIds, filter.getCurrentUserId())).map(event -> {
-      if (event.isRecurrent()) {
-        Event recurrentEvent = agendaEventStorage.getEventById(event.getId());
-        ZonedDateTime today = ZonedDateTime.now().toLocalDate().atStartOfDay(timeZone);
-        List<Event> occurrences = getEventOccurrencesInPeriod(recurrentEvent, today, null, timeZone, 10);
-        if (occurrences == null || occurrences.isEmpty()) {
-          occurrences = getEventOccurrencesInPeriod(recurrentEvent, recurrentEvent.getStart(), today, timeZone, 10);
-          Collections.reverse(occurrences);
-        }
+    return searchResults.stream()
+                        .map(event -> maskSearchResult(event, sharedCalendarIds, filter.getCurrentUserId()))
+                        .filter(event -> !event.isRecurrent() || showNextDate(event, timeZone, filter.getCurrentUserId()))
+                        .collect(Collectors.toList());
+  }
 
-        if (occurrences != null && !occurrences.isEmpty()) {
-          Event occurrenceEvent = occurrences.get(0);
-          if (occurrenceEvent.getOccurrence().isExceptional() && !event.isMasked()) {
-            event.setSummary(occurrenceEvent.getSummary());
-            event.setDescription(occurrenceEvent.getDescription());
-            event.setLocation(occurrenceEvent.getLocation());
-          }
-          event.setStart(occurrenceEvent.getStart());
-          event.setEnd(occurrenceEvent.getEnd());
-          event.setShownDate(occurrenceEvent);
-        }
+  /**
+   * Shows a series found by a search at its next date: the first one neither
+   * over nor cancelled that its reader may see, with or without a row of its
+   * own, as it is now; its last one once the series has ended.
+   *
+   * @param result the series found, whose dates and texts become those of the
+   *          date
+   * @param timeZone the time zone of the reader
+   * @param userIdentityId identity identifier of the reader
+   * @return false when the reader has no date to see: every one is cancelled,
+   *         or the first {@link #MAX_REFUSED_DATES} looked at are not theirs
+   */
+  private boolean showNextDate(EventSearchResult result, ZoneId timeZone, long userIdentityId) {
+    Event series = agendaEventStorage.getEventById(result.getId());
+    if (series == null || series.getRecurrence() == null) {
+      return true;
+    }
+    List<Event> rows = new ArrayList<>(agendaEventStorage.getExceptionalOccurrences(series.getId()));
+    ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
+    for (int refused = 0; refused < MAX_REFUSED_DATES; refused++) {
+      ZonedDateTime occurrenceId = new SeriesDates(series, () -> rows, now).readDate();
+      if (occurrenceId == null) {
+        return true;
       }
-      return event;
-    }).collect(Collectors.toList());
+      Event row = rows.stream()
+                      .filter(dateRow -> Utils.isSameSeriesDate(series, occurrenceId, dateRow.getOccurrence().getId()))
+                      .min(Comparator.comparing(Event::getId))
+                      .orElse(null);
+      if (row != null && row.getStatus() == EventStatus.CANCELLED) {
+        return false;
+      }
+      try {
+        Event date = getEventOccurrence(series.getId(), occurrenceId, timeZone, userIdentityId);
+        if (date != null) {
+          showDate(result, series, date);
+        }
+        return true;
+      } catch (IllegalAccessException e) {
+        if (row == null) {
+          return false;
+        }
+        // The reader was taken out of that date: passed over as a cancelled
+        // one, on a copy, the row read may be a cached one
+        Event refusedRow = row.clone();
+        refusedRow.setStatus(EventStatus.CANCELLED);
+        rows.set(rows.indexOf(row), refusedRow);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Gives a series found by a search the hours of one of its dates, and the
+   * texts that date changed alone.
+   *
+   * @param result the series found
+   * @param series the series, as stored
+   * @param date the date, as its reader may see it
+   */
+  private void showDate(EventSearchResult result, Event series, Event date) {
+    result.setStart(date.getStart());
+    result.setEnd(date.getEnd());
+    result.setShownDate(date);
+    if (date.isMasked()) {
+      result.setSummary(null);
+      result.setDescription(null);
+      result.setLocation(null);
+      result.setExcerpts(Collections.emptyList());
+      result.setMasked(true);
+    } else if (!result.isMasked()) {
+      if (!StringUtils.equals(series.getSummary(), date.getSummary())) {
+        result.setSummary(date.getSummary());
+      }
+      if (!StringUtils.equals(series.getDescription(), date.getDescription())) {
+        result.setDescription(date.getDescription());
+      }
+      if (!StringUtils.equals(series.getLocation(), date.getLocation())) {
+        result.setLocation(date.getLocation());
+      }
+    }
   }
 
   /**

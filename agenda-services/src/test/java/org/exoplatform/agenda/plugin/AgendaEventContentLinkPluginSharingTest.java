@@ -33,6 +33,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.constant.EventVisibility;
+import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.agenda.util.Utils;
@@ -94,6 +95,26 @@ class AgendaEventContentLinkPluginSharingTest {
     when(agendaEventService.search(any())).thenReturn(List.of(hit(1, "Dentist", EventVisibility.PRIVATE, EventAccess.SHARED)));
 
     assertTrue(plugin.search("dent", new Identity("alice"), Locale.ENGLISH, 0, 10).isEmpty());
+  }
+
+  /**
+   * A series is linked by its own title, as its link opens the series, even
+   * when the date the search shows was renamed alone.
+   */
+  @Test
+  void aSeriesShownAtARenamedDateLinksByItsOwnTitle() {
+    org.exoplatform.social.core.identity.model.Identity alice = new org.exoplatform.social.core.identity.model.Identity("organization", "alice");
+    alice.setId("3");
+    when(identityManager.getOrCreateUserIdentity(anyString())).thenReturn(alice);
+    when(userAcl.isAnonymousUser(any(Identity.class))).thenReturn(false);
+    EventSearchResult hit = hit(2, "Standup, renamed alone", EventVisibility.DEFAULT, EventAccess.FULL);
+    hit.setShownDate(new Event());
+    when(agendaEventService.search(any())).thenReturn(List.of(hit));
+    Event series = new Event();
+    series.setSummary("Standup");
+    when(agendaEventService.getEventById(2)).thenReturn(series);
+
+    assertEquals("Standup", plugin.search("stand", new Identity("alice"), Locale.ENGLISH, 0, 10).get(0).getTitle());
   }
 
   /**

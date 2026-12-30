@@ -97,4 +97,10 @@ public class EventSearchResultEntity extends EventEntity {
 
   private List<String> excerpts;
 
+  /**
+   * The id of the date a series is shown at, which opens it with the id of the
+   * series; null for a single event.
+   */
+  private String       shownOccurrenceId;
+
 }
