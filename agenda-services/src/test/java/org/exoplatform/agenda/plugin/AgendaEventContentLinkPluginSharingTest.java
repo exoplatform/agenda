@@ -99,7 +99,8 @@ class AgendaEventContentLinkPluginSharingTest {
 
   /**
    * A series is linked by its own title, as its link opens the series, even
-   * when the date the search shows was renamed alone.
+   * when the date the search shows was renamed alone or is masked; a series
+   * the reader can't name is no link, whatever its date.
    */
   @Test
   void aSeriesShownAtARenamedDateLinksByItsOwnTitle() {
@@ -109,12 +110,21 @@ class AgendaEventContentLinkPluginSharingTest {
     when(userAcl.isAnonymousUser(any(Identity.class))).thenReturn(false);
     EventSearchResult hit = hit(2, "Standup, renamed alone", EventVisibility.DEFAULT, EventAccess.FULL);
     hit.setShownDate(new Event());
-    when(agendaEventService.search(any())).thenReturn(List.of(hit));
+    EventSearchResult privateDate = hit(2, "Salary review", EventVisibility.PRIVATE, EventAccess.SHARED);
+    privateDate.setShownDate(new Event());
+    EventSearchResult privateSeries = hit(4, "A date that is not private", EventVisibility.DEFAULT, EventAccess.SHARED);
+    privateSeries.setShownDate(new Event());
+    privateSeries.setSeriesMasked(true);
+    when(agendaEventService.search(any())).thenReturn(List.of(hit, privateDate, privateSeries));
     Event series = new Event();
     series.setSummary("Standup");
     when(agendaEventService.getEventById(2)).thenReturn(series);
 
-    assertEquals("Standup", plugin.search("stand", new Identity("alice"), Locale.ENGLISH, 0, 10).get(0).getTitle());
+    assertEquals(List.of("Standup", "Standup"),
+                 plugin.search("stand", new Identity("alice"), Locale.ENGLISH, 0, 10)
+                       .stream()
+                       .map(ContentLinkSearchResult::getTitle)
+                       .toList());
   }
 
   /**

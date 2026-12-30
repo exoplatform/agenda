@@ -469,23 +469,12 @@ class AgendaCalendarSharingAclTest {
   @Test
   void aSearchHitShownAtAPrivateDateIsMaskedForTheSharee() {
     visibility = EventVisibility.DEFAULT;
-    ZonedDateTime next = series().getStart();
-    while (!next.isAfter(ZonedDateTime.now(ZoneOffset.UTC))) {
-      next = next.plusWeeks(1);
-    }
-    ZonedDateTime start = next;
-    when(eventStorage.getExceptionalOccurrences(SERIES)).thenAnswer(invocation -> List.of(privateDate(start)));
-    when(eventStorage.findExceptionalOccurrence(any(), any())).thenAnswer(invocation -> privateDate(start));
-    when(searchConnector.search(any())).thenAnswer(invocation -> {
-      EventSearchResult hit = hit();
-      hit.setId(SERIES);
-      hit.setSummary("Standup");
-      hit.setRecurrent(true);
-      return List.of(hit);
-    });
+    ZonedDateTime start = nextDateOfSeries();
+    theIndexFindsTheSeriesAt(start, EventVisibility.PRIVATE);
 
     EventSearchResult forAlice = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
     assertTrue(forAlice.isMasked());
+    assertFalse(forAlice.isSeriesMasked());
     assertNull(forAlice.getSummary());
     assertNull(forAlice.getDescription());
     assertNull(forAlice.getLocation());
@@ -498,15 +487,66 @@ class AgendaCalendarSharingAclTest {
   }
 
   /**
-   * @param start when it takes place, where the rule puts it
-   * @return the row of a date of the series, private and renamed alone
+   * The other way round: a private series whose next date alone isn't private
+   * is found at that date in full, as the sharee opens it, and never by the
+   * words that matched in the series.
+   * Mutant: the result still masked beside the date's own content.
    */
-  private Event privateDate(ZonedDateTime start) {
+  @Test
+  void aSearchHitOfAPrivateSeriesIsReadInFullAtADateThatIsNot() {
+    ZonedDateTime start = nextDateOfSeries();
+    theIndexFindsTheSeriesAt(start, EventVisibility.DEFAULT);
+
+    EventSearchResult forAlice = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
+
+    assertFalse(forAlice.isMasked());
+    assertFalse(forAlice.getShownDate().isMasked());
+    assertTrue(forAlice.isSeriesMasked());
+    assertEquals("Salary review", forAlice.getSummary());
+    assertEquals("Downtown", forAlice.getLocation());
+    assertTrue(forAlice.getExcerpts().isEmpty());
+  }
+
+  /**
+   * @return the start of the next date of the series
+   */
+  private ZonedDateTime nextDateOfSeries() {
+    ZonedDateTime next = series().getStart();
+    while (!next.isAfter(ZonedDateTime.now(ZoneOffset.UTC))) {
+      next = next.plusWeeks(1);
+    }
+    return next;
+  }
+
+  /**
+   * Gives the series one row, and makes the index find the series.
+   *
+   * @param start the start of the row's date
+   * @param dateVisibility the visibility of that date alone
+   */
+  private void theIndexFindsTheSeriesAt(ZonedDateTime start, EventVisibility dateVisibility) {
+    when(eventStorage.getExceptionalOccurrences(SERIES)).thenAnswer(invocation -> List.of(renamedDate(start, dateVisibility)));
+    when(eventStorage.findExceptionalOccurrence(any(), any())).thenAnswer(invocation -> renamedDate(start, dateVisibility));
+    when(searchConnector.search(any())).thenAnswer(invocation -> {
+      EventSearchResult hit = hit();
+      hit.setId(SERIES);
+      hit.setSummary("Standup");
+      hit.setRecurrent(true);
+      return List.of(hit);
+    });
+  }
+
+  /**
+   * @param start when it takes place, where the rule puts it
+   * @param dateVisibility its own visibility
+   * @return the row of a date of the series, renamed alone
+   */
+  private Event renamedDate(ZonedDateTime start, EventVisibility dateVisibility) {
     Event date = event();
     date.setId(STORED_DATE);
     date.setParentId(SERIES);
     date.setSummary("Salary review");
-    date.setVisibility(EventVisibility.PRIVATE);
+    date.setVisibility(dateVisibility);
     date.setStart(start);
     date.setEnd(start.plusHours(1));
     date.setOccurrence(new EventOccurrence(start));

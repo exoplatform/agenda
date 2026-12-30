@@ -62,6 +62,11 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    */
   private static final int MAX_REFUSED_DATES = 20;
 
+  /**
+   * How many more times a search reads the index to complete its first page.
+   */
+  private static final int MAX_COMPLETING_READS = 3;
+
   private static final Log             LOG                                = ExoLogger.getLogger(AgendaEventServiceImpl.class);
 
   private static final String          CAPACITY_FIELD                     = "capacity";
@@ -4374,12 +4379,40 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                                         : Collections.emptyList();
     filter.setSharedCalendarIds(sharedCalendarIds);
 
-    List<EventSearchResult> searchResults = agendaSearchConnector.search(filter);
-    final ZoneId timeZone = filter.getUserTimeZone();
-    return searchResults.stream()
-                        .map(event -> maskSearchResult(event, sharedCalendarIds, filter.getCurrentUserId()))
-                        .filter(event -> !event.isRecurrent() || showNextDate(event, timeZone, filter.getCurrentUserId()))
-                        .collect(Collectors.toList());
+    List<EventSearchResult> found = agendaSearchConnector.search(filter);
+    List<EventSearchResult> results = showNextDates(found, filter);
+    // A page shorter than its limit reads as the last one: the first page is
+    // completed for the series left out of it
+    int offset = found.size();
+    for (int read = 0; read < MAX_COMPLETING_READS && filter.getOffset() == 0 && !found.isEmpty() && offset >= filter.getLimit()
+        && results.size() < filter.getLimit(); read++) {
+      AgendaEventSearchFilter next = new AgendaEventSearchFilter(filter.getCurrentUserId(),
+                                                                 filter.getUserTimeZone(),
+                                                                 filter.getTerm(),
+                                                                 filter.getSpaceIdentityIds(),
+                                                                 filter.getSortFiled(),
+                                                                 filter.getSortDirection(),
+                                                                 offset,
+                                                                 filter.getLimit() - results.size());
+      next.setSharedCalendarIds(sharedCalendarIds);
+      found = agendaSearchConnector.search(next);
+      results.addAll(showNextDates(found, filter));
+      offset += found.size();
+    }
+    return results;
+  }
+
+  /**
+   * @param found what the index found
+   * @param filter the search
+   * @return the same results as their reader may see them, each series at its
+   *         next date, without the series that have none to show
+   */
+  private List<EventSearchResult> showNextDates(List<EventSearchResult> found, AgendaEventSearchFilter filter) {
+    return found.stream()
+                .map(event -> maskSearchResult(event, filter.getSharedCalendarIds(), filter.getCurrentUserId()))
+                .filter(event -> !event.isRecurrent() || showNextDate(event, filter))
+                .collect(Collectors.toCollection(ArrayList::new));
   }
 
   /**
@@ -4389,12 +4422,12 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    *
    * @param result the series found, whose dates and texts become those of the
    *          date
-   * @param timeZone the time zone of the reader
-   * @param userIdentityId identity identifier of the reader
+   * @param filter the search: its reader, their time zone, and the spaces it
+   *          is restricted to, whose calendars the date must be in too
    * @return false when the reader has no date to see: every one is cancelled,
    *         or the first {@link #MAX_REFUSED_DATES} looked at are not theirs
    */
-  private boolean showNextDate(EventSearchResult result, ZoneId timeZone, long userIdentityId) {
+  private boolean showNextDate(EventSearchResult result, AgendaEventSearchFilter filter) {
     Event series = agendaEventStorage.getEventById(result.getId());
     if (series == null || series.getRecurrence() == null) {
       return true;
@@ -4413,29 +4446,45 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       if (row != null && row.getStatus() == EventStatus.CANCELLED) {
         return false;
       }
-      try {
-        Event date = getEventOccurrence(series.getId(), occurrenceId, timeZone, userIdentityId);
-        if (date != null) {
-          showDate(result, series, date);
+      if (row == null || isInSearchedSpaces(row, filter)) {
+        try {
+          Event date = getEventOccurrence(series.getId(), occurrenceId, filter.getUserTimeZone(), filter.getCurrentUserId());
+          if (date != null) {
+            showDate(result, series, date);
+          }
+          return true;
+        } catch (IllegalAccessException e) {
+          if (row == null) {
+            return false;
+          }
         }
-        return true;
-      } catch (IllegalAccessException e) {
-        if (row == null) {
-          return false;
-        }
-        // The reader was taken out of that date: passed over as a cancelled
-        // one, on a copy, the row read may be a cached one
-        Event refusedRow = row.clone();
-        refusedRow.setStatus(EventStatus.CANCELLED);
-        rows.set(rows.indexOf(row), refusedRow);
       }
+      // The reader was taken out of that date, or it is in another space than
+      // the ones searched: passed over as a cancelled one
+      row.setStatus(EventStatus.CANCELLED);
     }
     return false;
   }
 
   /**
-   * Gives a series found by a search the hours of one of its dates, and the
-   * texts that date changed alone.
+   * @param date the row of a date, which may be in another calendar than its
+   *          series
+   * @param filter a search
+   * @return whether the search, when restricted to spaces, reaches the
+   *         calendar of that date
+   */
+  private boolean isInSearchedSpaces(Event date, AgendaEventSearchFilter filter) {
+    if (CollectionUtils.isEmpty(filter.getSpaceIdentityIds())) {
+      return true;
+    }
+    Calendar calendar = agendaCalendarService.getCalendarById(date.getCalendarId());
+    return calendar != null && filter.getSpaceIdentityIds().contains(calendar.getOwnerId());
+  }
+
+  /**
+   * Gives a series found by a search the hours of one of its dates, the texts
+   * that date changed alone, and what its reader may see of that date, which
+   * may be more or less than of the series.
    *
    * @param result the series found
    * @param series the series, as stored
@@ -4445,21 +4494,34 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     result.setStart(date.getStart());
     result.setEnd(date.getEnd());
     result.setShownDate(date);
+    result.setSeriesMasked(result.isMasked());
     if (date.isMasked()) {
       result.setSummary(null);
       result.setDescription(null);
       result.setLocation(null);
       result.setExcerpts(Collections.emptyList());
       result.setMasked(true);
-    } else if (!result.isMasked()) {
+    } else if (result.isMasked()) {
+      result.setSummary(date.getSummary());
+      result.setDescription(date.getDescription());
+      result.setLocation(date.getLocation());
+      result.setVisibility(date.getVisibility());
+      result.setMasked(false);
+    } else {
       if (!StringUtils.equals(series.getSummary(), date.getSummary())) {
         result.setSummary(date.getSummary());
       }
-      if (!StringUtils.equals(series.getDescription(), date.getDescription())) {
+      boolean sameDescription = StringUtils.equals(series.getDescription(), date.getDescription());
+      boolean sameLocation = StringUtils.equals(series.getLocation(), date.getLocation());
+      if (!sameDescription) {
         result.setDescription(date.getDescription());
       }
-      if (!StringUtils.equals(series.getLocation(), date.getLocation())) {
+      if (!sameLocation) {
         result.setLocation(date.getLocation());
+      }
+      if (!sameDescription || !sameLocation) {
+        // They quote the texts of the series
+        result.setExcerpts(Collections.emptyList());
       }
     }
   }

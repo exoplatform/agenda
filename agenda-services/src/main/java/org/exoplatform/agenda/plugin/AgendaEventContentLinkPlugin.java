@@ -97,10 +97,11 @@ public class AgendaEventContentLinkPlugin implements ContentLinkPlugin {
                                                                                      limit));
     // A hit the reader sees only through a calendar share, of a private
     // event, is masked: it has no title to link by, and a link to content
-    // the reader cannot name is no link (EXO-90357)
+    // the reader cannot name is no link (EXO-90357). The link of a series
+    // opens the series: the date it is shown at does not decide
     return CollectionUtils.isEmpty(events) ? Collections.emptyList() :
                                            events.stream()
-                                                 .filter(event -> event != null && !event.isMasked())
+                                                 .filter(event -> event != null && !(event.getShownDate() == null ? event.isMasked() : event.isSeriesMasked()))
                                                  .map(this::toContentLink)
                                                  .toList();
   }

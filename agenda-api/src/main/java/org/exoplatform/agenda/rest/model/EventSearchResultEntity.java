@@ -99,7 +99,8 @@ public class EventSearchResultEntity extends EventEntity {
 
   /**
    * The id of the date a series is shown at, which opens it with the id of the
-   * series; null for a single event.
+   * series; null for a single event. The attendees and the answer, when asked
+   * for, stay the series'.
    */
   private String       shownOccurrenceId;
 

@@ -74,6 +74,7 @@ import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
 import org.exoplatform.agenda.mcp.model.ScheduleConflictEventModel;
 import org.exoplatform.agenda.model.AgendaEventModification;
+import org.exoplatform.agenda.model.AgendaEventSearchFilter;
 import org.exoplatform.agenda.model.AvailabilityConflicts;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
@@ -134,6 +135,9 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   /** Says where the current user lives. */
   private final UserTimeZoneService  userTimeZoneService = mock(UserTimeZoneService.class);
 
+  /** The event service whose index is stubbed. */
+  private AgendaEventServiceImpl searchingEventService;
+
   /**
    * Builds the tool on the container's agenda services, as the current user
    * {@code testuser1}; the access checks and the availability report, which
@@ -163,18 +167,18 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     // The search on the stored events, its index stubbed: each test says what it finds
     searchConnector = mock(AgendaSearchConnector.class);
     attendeeService = spy(agendaEventAttendeeService);
-    AgendaEventServiceImpl searchingEventService = new AgendaEventServiceImpl(agendaCalendarService,
-                                                                              attendeeService,
-                                                                              agendaEventConferenceService,
-                                                                              agendaEventReminderService,
-                                                                              agendaRemoteEventService,
-                                                                              agendaEventDatePollService,
-                                                                              searchConnector,
-                                                                              agendaEventStorage,
-                                                                              identityManager,
-                                                                              spaceService,
-                                                                              listenerService,
-                                                                              mock(MetadataService.class));
+    searchingEventService = new AgendaEventServiceImpl(agendaCalendarService,
+                                                       attendeeService,
+                                                       agendaEventConferenceService,
+                                                       agendaEventReminderService,
+                                                       agendaRemoteEventService,
+                                                       agendaEventDatePollService,
+                                                       searchConnector,
+                                                       agendaEventStorage,
+                                                       identityManager,
+                                                       spaceService,
+                                                       listenerService,
+                                                       mock(MetadataService.class));
     toolAvailability = availabilityService;
     toolUserAcl = userAcl;
     toolPortalConfig = portalConfigService;
@@ -1931,6 +1935,111 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
     assertEquals(dates.get(1).toInstant(), startOf(found));
     assertEquals(series.getSummary(), found.getSummary());
+  }
+
+  /**
+   * A search restricted to a space passes a date moved to another calendar: it
+   * tells nothing of what is in there. The same search on everything shows it.
+   * Mutant: the date shown whatever its calendar.
+   *
+   * @throws Exception when an event can't be created, stored or changed
+   */
+  @Test
+  public void aSearchInASpacePassesADateOfAnotherCalendar() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity);
+    List<ZonedDateTime> dates = occurrenceIds(series.getId());
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), dates.get(0));
+    Event moved = agendaEventStorage.getEventById(row.getId());
+    moved.setCalendarId(agendaCalendarService.getOrCreateCalendarByOwnerId(Long.parseLong(testuser2Identity.getId())).getId());
+    agendaEventStorage.updateEvent(moved);
+    when(searchConnector.search(any())).thenAnswer(invocation -> List.of(hit(series)));
+
+    try {
+      // The owner of the series' calendar stands for the space searched
+      EventSearchResult restricted = searchingEventService.search(filterOf(organiserId, List.of(organiserId), 10)).get(0);
+      assertEquals(dates.get(1).toInstant(), restricted.getStart().toInstant());
+
+      EventSearchResult everywhere = searchingEventService.search(filterOf(organiserId, null, 10)).get(0);
+      assertEquals(row.getId(), everywhere.getShownDate().getId());
+    } finally {
+      // The clean-up deletes the events calendar by calendar
+      moved.setCalendarId(series.getCalendarId());
+      agendaEventStorage.updateEvent(moved);
+    }
+  }
+
+  /**
+   * The first page is completed for a series left out of it, or the page reads
+   * as the last one and what follows is never found.
+   * Mutant: the page left short.
+   *
+   * @throws Exception when an event can't be created or cancelled
+   */
+  @Test
+  public void aSearchCompletesItsFirstPageForASeriesLeftOut() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event cancelled = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    for (ZonedDateTime date : occurrenceIds(cancelled.getId())) {
+      cancel(cancelled, date, organiserId);
+    }
+    List<EventSearchResult> index = List.of(hit(cancelled),
+                                            hit(createSeries(start, start.plusHours(1), false, ZoneOffset.UTC)),
+                                            hit(createSeries(start, start.plusHours(1), false, ZoneOffset.UTC)),
+                                            hit(createSeries(start, start.plusHours(1), false, ZoneOffset.UTC)));
+    when(searchConnector.search(any())).thenAnswer(invocation -> {
+      AgendaEventSearchFilter asked = invocation.getArgument(0);
+      return index.stream().skip(asked.getOffset()).limit(asked.getLimit()).toList();
+    });
+
+    assertEquals(List.of(index.get(1).getId(), index.get(2).getId()),
+                 searchingEventService.search(filterOf(organiserId, null, 2)).stream().map(EventSearchResult::getId).toList());
+    assertEquals(3, searchingEventService.search(filterOf(organiserId, null, 10)).size());
+  }
+
+  /**
+   * The date shown brings its own call link, and the words that matched, which
+   * quote the series, are not told of a date whose place is another one.
+   * Mutants: the link of the series; the excerpts kept.
+   *
+   * @throws Exception when an event can't be created, stored or changed
+   */
+  @Test
+  public void aSearchTellsTheCallAndThePlaceOfTheShownDate() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), occurrenceIds(series.getId()).get(0));
+    agendaEventService.updateEventFields(row.getId(), Map.of("location", List.of("Room B")), false, false, organiserId);
+    agendaEventConferenceService.saveEventConferences(row.getId(),
+                                                      List.of(new EventConference(0,
+                                                                                  row.getId(),
+                                                                                  "webrtc",
+                                                                                  "https://call.example/that-date",
+                                                                                  null,
+                                                                                  null,
+                                                                                  null)));
+
+    AgendaEventModel found = searchSeries(series);
+    assertEquals("Room B", found.getLocation());
+    assertEquals("https://call.example/that-date", found.getConferenceUrl());
+
+    EventSearchResult hit = hit(series);
+    hit.setExcerpts(List.of("in <em>Room A</em>"));
+    when(searchConnector.search(any())).thenReturn(List.of(hit));
+    assertTrue(searchingEventService.search(filterOf(organiserId, null, 10)).get(0).getExcerpts().isEmpty());
+  }
+
+  /**
+   * @param readerId the identity of who searches
+   * @param ownerIds the owners of the calendars searched, null for all
+   * @param limit the most results
+   * @return the first page of that search
+   */
+  private static AgendaEventSearchFilter filterOf(long readerId, List<Long> ownerIds, int limit) {
+    return new AgendaEventSearchFilter(readerId, ZoneOffset.UTC, "eventSummary", ownerIds, null, null, 0, limit);
   }
 
   /**
