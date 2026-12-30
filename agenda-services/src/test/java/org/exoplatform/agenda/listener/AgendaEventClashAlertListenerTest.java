@@ -126,6 +126,21 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
+   * A cancelled meeting confirmed again is told as restored, not as a mere
+   * change of status. Mutant: told as a change.
+   */
+  @Test
+  void aMeetingConfirmedAgainIsToldAsRestored() {
+    AgendaEventModification undone = new AgendaEventModification(20L, 1L, 2L);
+    undone.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
+    undone.setRestored(true);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, undone, null));
+
+    verify(clashAlertService).eventRestored(20L, 2L, null);
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  /**
    * Those a change took out of a meeting are told last, once what it resolved
    * is, with the series that holds the following dates and whether it ends
    * sooner. Mutants: told first; either left out.

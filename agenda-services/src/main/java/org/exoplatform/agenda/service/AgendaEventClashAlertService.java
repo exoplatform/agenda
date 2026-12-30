@@ -172,6 +172,41 @@ public class AgendaEventClashAlertService {
                           ZonedDateTime formerStart,
                           ZonedDateTime formerEnd,
                           Set<Long> formerAcceptedIdentityIds) {
+    return changed(eventId, modifierId, formerStart, formerEnd, formerAcceptedIdentityIds, false);
+  }
+
+  /**
+   * Hands EVA, as new ones, the clashes of a cancelled meeting confirmed again,
+   * such as a date of a series whose deletion is undone (EXO-98629): its alerts
+   * were deleted with it. The user who confirms it again gets none, as for a
+   * move.
+   *
+   * @param eventId the meeting confirmed again
+   * @param modifierId the identity of the user who did it
+   * @param formerAcceptedIdentityIds when it moved too, the identities that had
+   *          accepted it before; null otherwise
+   * @return how many clashes were handed over
+   */
+  public int eventRestored(long eventId, long modifierId, Set<Long> formerAcceptedIdentityIds) {
+    return changed(eventId, modifierId, null, null, formerAcceptedIdentityIds, true);
+  }
+
+  /**
+   * @param eventId the meeting that changed
+   * @param modifierId the identity of the user who made the change
+   * @param formerStart the start before the change, null when not a move
+   * @param formerEnd the end before the change, null when not a move
+   * @param formerAcceptedIdentityIds the identities that had accepted the
+   *          meeting before a move, null when not read
+   * @param restored whether it was cancelled before the change
+   * @return how many clashes were handed over
+   */
+  private int changed(long eventId,
+                      long modifierId,
+                      ZonedDateTime formerStart,
+                      ZonedDateTime formerEnd,
+                      Set<Long> formerAcceptedIdentityIds,
+                      boolean restored) {
     Event event = eventService.getEventById(eventId);
     if (event == null || isSeries(event)) {
       return 0;
@@ -186,9 +221,9 @@ public class AgendaEventClashAlertService {
     }
     int clashes = 0;
     for (EventAttendee attendee : attendees) {
-      boolean acceptedBefore = formerStart != null && formerAcceptedIdentityIds != null
+      boolean acceptedBefore = (restored || formerStart != null) && formerAcceptedIdentityIds != null
           && formerAcceptedIdentityIds.contains(attendee.getIdentityId());
-      clashes += attendeeChanged(event, attendee, modifierId, formerStart, formerEnd, acceptedBefore);
+      clashes += attendeeChanged(event, attendee, modifierId, formerStart, formerEnd, acceptedBefore, restored);
     }
     return clashes;
   }
@@ -345,7 +380,7 @@ public class AgendaEventClashAlertService {
     userAttendees(eventId).stream()
                           .filter(attendee -> attendee.getIdentityId() == identityId)
                           .findFirst()
-                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId, null, null, false));
+                          .ifPresent(attendee -> attendeeChanged(event, attendee, identityId, null, null, false, false));
   }
 
   /**
@@ -412,6 +447,8 @@ public class AgendaEventClashAlertService {
    * @param formerEnd the end before the change, null when not a move
    * @param acceptedBefore whether the attendee had accepted the meeting before
    *          a move that started the answers over
+   * @param restored whether the meeting was cancelled before the change: each
+   *          of its clashes is new
    * @return how many clashes were handed over for the attendee; an attendee
    *         a move left to answer, who had not accepted before it, keeps the
    *         clashes that still stand and gets no new one: a second move
@@ -422,7 +459,8 @@ public class AgendaEventClashAlertService {
                               long actorId,
                               ZonedDateTime formerStart,
                               ZonedDateTime formerEnd,
-                              boolean acceptedBefore) {
+                              boolean acceptedBefore,
+                              boolean restored) {
     String userName = userName(attendee.getIdentityId());
     if (userName == null) {
       return 0;
@@ -435,7 +473,7 @@ public class AgendaEventClashAlertService {
       for (Event other : clashingMeetings(event, attendee.getIdentityId())) {
         Map<String, String> clash = clash(event, other);
         kept.add(clash.get("item"));
-        if (accepts && attendee.getIdentityId() != actorId && isNewClash(other, formerStart, formerEnd)) {
+        if (accepts && attendee.getIdentityId() != actorId && (restored || isNewClash(other, formerStart, formerEnd))) {
           clash.put("user", userName);
           broadcast(clash);
           clashes++;

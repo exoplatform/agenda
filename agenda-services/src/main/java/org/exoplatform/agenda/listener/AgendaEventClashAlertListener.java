@@ -116,7 +116,11 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
                                             recurrenceChanged,
                                             modification.isShortened());
           }
-          if (changed) {
+          if (modification.isRestored()) {
+            clashAlertService.eventRestored(modification.getEventId(),
+                                            modification.getModifierId(),
+                                            moved ? modification.getFormerAcceptedIdentityIds() : null);
+          } else if (changed) {
             clashAlertService.eventChanged(modification.getEventId(),
                                            modification.getModifierId(),
                                            moved ? modification.getFormerStart() : null,

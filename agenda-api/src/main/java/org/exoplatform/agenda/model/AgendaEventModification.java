@@ -77,6 +77,12 @@ public class AgendaEventModification {
   private transient boolean                shortened;
 
   /**
+   * Whether this change confirms again a cancelled event, such as a deletion of
+   * one date undone. Transient, as the former dates.
+   */
+  private transient boolean                restored;
+
+  /**
    * Builds a change of an event with what changed.
    *
    * @param eventId the event

@@ -1108,6 +1108,72 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A date of a series deleted from the page, then restored by "Undo", has its
+   * clash told again as a new one to who accepts both, not to who restored it.
+   * <p>
+   * Mutants: the clash only refreshed, though its alert was deleted; the change
+   * not read as a restoration.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testUndoneDeletionTellsTheClashAgain() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime day = tenOClock();
+    Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
+    Event date = computedDates(series, day, day).get(0);
+    String item = itemOf(meeting, date);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), date.getOccurrence().getId());
+
+    AgendaEventModification deleted = change(row, Map.of("status", List.of(EventStatus.CANCELLED.name())), moverId);
+    assertFalse(deleted.isRestored());
+    assertGone(settledAnswered(told(deleted), item), item);
+
+    AgendaEventModification undone = change(row, Map.of("status", List.of(EventStatus.CONFIRMED.name())), moverId);
+    List<Map<String, String>> clashes = told(undone).stream().filter(map -> map.get("item") != null).toList();
+    assertEquals("one new clash: " + clashes, 1, clashes.size());
+    assertEquals(item, clashes.get(0).get("item"));
+    assertEquals(testuser2Identity.getRemoteId(), clashes.get(0).get("user"));
+    assertNotNull(clashes.get(0).get("state"));
+  }
+
+  /**
+   * An end that moves with its series is no sooner end, whatever the time zone:
+   * the series' first day is its own, not the UTC one. One day less is a sooner
+   * end though the hour changes too.
+   * <p>
+   * Mutant: the first day read in UTC.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testAnEndMovedWithItsSeriesIsNoSoonerEndEastOfUtc() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    ZoneId zone = ZoneId.of("Australia/Brisbane");
+    ZonedDateTime eight = LocalDate.now().plusDays(9).atTime(8, 0).atZone(zone);
+    Event series = createAcceptedSeries(eight, eight.plusHours(1), false, zone, moverId, attendeeId);
+    save(series, toSave -> toSave.getRecurrence().setUntil(eight.plusDays(5).toLocalDate()), moverId);
+
+    ZonedDateTime dayBefore = eight.minusDays(1).withHour(11);
+    AgendaEventModification moved = save(series, toSave -> {
+      toSave.setStart(dayBefore);
+      toSave.setEnd(dayBefore.plusHours(1));
+      toSave.getRecurrence().setUntil(eight.plusDays(4).toLocalDate());
+    }, moverId);
+    assertFalse("the end moved with the series", moved.isShortened());
+
+    AgendaEventModification ended = save(series, toSave -> {
+      toSave.setStart(dayBefore.withHour(8));
+      toSave.setEnd(dayBefore.withHour(9));
+      toSave.getRecurrence().setUntil(eight.plusDays(3).toLocalDate());
+    }, moverId);
+    assertTrue("a day less", ended.isShortened());
+  }
+
+  /**
    * A series made monthly on the 31st, a number of times, goes on after the end
    * it stores, since some months have no such day: the alert on a day before
    * its last date is resolved, not deleted.

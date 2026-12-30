@@ -1041,6 +1041,7 @@ public class Utils {
     if (newEvent.getVisibility() != oldEvent.getVisibility()) {
       eventModification.addModificationType(AgendaEventModificationType.VISIBILITY_UPDATED);
     }
+    eventModification.setRestored(newEvent.getStatus() == EventStatus.CONFIRMED && oldEvent.getStatus() == EventStatus.CANCELLED);
     if (newEvent.getStatus() != oldEvent.getStatus()) {
       eventModification.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
       if (EventStatus.CONFIRMED.equals(newEvent.getStatus()) && EventStatus.TENTATIVE.equals(oldEvent.getStatus())) {
@@ -1081,9 +1082,19 @@ public class Utils {
       return true;
     }
     return recurrence.getUntil().isBefore(former.getUntil())
-        && ChronoUnit.DAYS.between(newEvent.getStart().toLocalDate(), recurrence.getUntil()) < ChronoUnit.DAYS.between(oldEvent.getStart()
-                                                                                                                              .toLocalDate(),
-                                                                                                                      former.getUntil());
+        && ChronoUnit.DAYS.between(getFirstDay(newEvent), recurrence.getUntil()) < ChronoUnit.DAYS.between(getFirstDay(oldEvent),
+                                                                                                          former.getUntil());
+  }
+
+  /**
+   * @param series a series
+   * @return its first day, in its own time zone as the day it ends
+   */
+  private static LocalDate getFirstDay(Event series) {
+    return series.isAllDay() || series.getTimeZoneId() == null ? series.getStart().toLocalDate()
+                                                               : series.getStart()
+                                                                       .withZoneSameInstant(series.getTimeZoneId())
+                                                                       .toLocalDate();
   }
 
   public static String getResourceBundleLabel(Locale locale, String label) {
