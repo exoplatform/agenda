@@ -178,8 +178,8 @@ public class AgendaEventClashAlertService {
   /**
    * Hands EVA, as new ones, the clashes of a cancelled meeting confirmed again,
    * such as a date of a series whose deletion is undone (EXO-98629): its alerts
-   * were deleted with it. The user who confirms it again gets none, as for a
-   * move.
+   * were deleted with it. The user who confirms it again is told too: theirs
+   * was deleted as the others'.
    *
    * @param eventId the meeting confirmed again
    * @param modifierId the identity of the user who did it
@@ -473,7 +473,7 @@ public class AgendaEventClashAlertService {
       for (Event other : clashingMeetings(event, attendee.getIdentityId())) {
         Map<String, String> clash = clash(event, other);
         kept.add(clash.get("item"));
-        if (accepts && attendee.getIdentityId() != actorId && (restored || isNewClash(other, formerStart, formerEnd))) {
+        if (accepts && (restored || attendee.getIdentityId() != actorId && isNewClash(other, formerStart, formerEnd))) {
           clash.put("user", userName);
           broadcast(clash);
           clashes++;

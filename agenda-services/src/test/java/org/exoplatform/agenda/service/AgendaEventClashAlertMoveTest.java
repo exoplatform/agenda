@@ -39,6 +39,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -1109,10 +1110,11 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
 
   /**
    * A date of a series deleted from the page, then restored by "Undo", has its
-   * clash told again as a new one to who accepts both, not to who restored it.
+   * clash told again as a new one to who accepts both, who restored it included:
+   * their alert was deleted too.
    * <p>
    * Mutants: the clash only refreshed, though its alert was deleted; the change
-   * not read as a restoration.
+   * not read as a restoration; who restored it left out.
    *
    * @throws Exception when a write fails unexpectedly
    */
@@ -1123,6 +1125,22 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     ZonedDateTime day = tenOClock();
     Event meeting = createAcceptedMeeting("Meeting A", day, day.plusHours(1), moverId, attendeeId);
     Event series = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
+    // the organiser is in both too
+    for (Event organised : List.of(meeting, series)) {
+      List<EventAttendee> people = new ArrayList<>(agendaEventAttendeeService.getEventAttendees(organised.getId()).getEventAttendees());
+      if (people.stream().noneMatch(attendee -> attendee.getIdentityId() == moverId)) {
+        people.add(new EventAttendee(0, organised.getId(), moverId, null));
+        agendaEventService.updateEvent(agendaEventService.getEventById(organised.getId(), null, moverId),
+                                       people,
+                                       null,
+                                       null,
+                                       null,
+                                       null,
+                                       false,
+                                       moverId);
+      }
+      agendaEventAttendeeService.sendEventResponse(organised.getId(), moverId, EventAttendeeResponse.ACCEPTED);
+    }
     Event date = computedDates(series, day, day).get(0);
     String item = itemOf(meeting, date);
     Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), date.getOccurrence().getId());
@@ -1133,10 +1151,10 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
 
     AgendaEventModification undone = change(row, Map.of("status", List.of(EventStatus.CONFIRMED.name())), moverId);
     List<Map<String, String>> clashes = told(undone).stream().filter(map -> map.get("item") != null).toList();
-    assertEquals("one new clash: " + clashes, 1, clashes.size());
-    assertEquals(item, clashes.get(0).get("item"));
-    assertEquals(testuser2Identity.getRemoteId(), clashes.get(0).get("user"));
-    assertNotNull(clashes.get(0).get("state"));
+    assertEquals("one new clash each: " + clashes, 2, clashes.size());
+    assertEquals(Set.of(testuser1Identity.getRemoteId(), testuser2Identity.getRemoteId()),
+                 clashes.stream().map(map -> map.get("user")).collect(Collectors.toSet()));
+    assertTrue(clashes.stream().allMatch(map -> item.equals(map.get("item")) && map.get("state") != null));
   }
 
   /**
