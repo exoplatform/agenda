@@ -1847,7 +1847,13 @@ public class AgendaEventRest implements ResourceContainer, Startable {
                                @QueryParam(
                                  "expand"
                                )
-                               String expand) {
+                               String expand,
+                               @Parameter(description= "Whether to answer the number of date polls only, without their list")
+                               @Schema(defaultValue = "false")
+                               @QueryParam(
+                                 "onlySize"
+                               )
+                               boolean onlySize) {
     if (offset < 0) {
       return Response.status(Status.BAD_REQUEST).entity("Offset must be 0 or positive").build();
     }
@@ -1880,6 +1886,10 @@ public class AgendaEventRest implements ResourceContainer, Startable {
     try {
       EventList eventList = new EventList();
       eventList.setLimit(limit);
+      if (onlySize) {
+        eventList.setSize(agendaEventService.countEventDatePolls(ownerIds, userIdentityId));
+        return Response.ok(eventList).build();
+      }
       EventFilter eventFilter = startDatetime != null && endDatetime != null ? new EventFilter(ownerIds,
                                                                                                startDatetime,
                                                                                                endDatetime)

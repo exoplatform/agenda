@@ -711,6 +711,7 @@ export function getDatePollsByDates(start, end, expand) {
 
 export function countDatePolls(ownerId) {
   const formData = new FormData();
+  formData.append('onlySize', true);
   if (ownerId) {
     formData.append('ownerIds',ownerId);
   }

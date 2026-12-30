@@ -812,4 +812,35 @@
     </rollback>
   </changeSet>
 
+  <!--
+    EXO-98451: the pending invitations and the date polls of a user are read by
+    the identity of the attendee, the user or one of their spaces, which no
+    other index of the table starts with. RESPONSE and EVENT_ID follow, so the
+    rows waiting for an answer are found, with their event, in the index alone.
+  -->
+  <changeSet author="agenda" id="1.0.0-exo-98451-01">
+    <createIndex tableName="EXO_AGENDA_ATTENDEE" indexName="IDX_AGENDA_ATTENDEE_IDENTITY">
+      <column name="IDENTITY_ID" />
+      <column name="RESPONSE" />
+      <column name="EVENT_ID" />
+    </createIndex>
+    <rollback>
+      <dropIndex tableName="EXO_AGENDA_ATTENDEE" indexName="IDX_AGENDA_ATTENDEE_IDENTITY" />
+    </rollback>
+  </changeSet>
+
+  <!--
+    EXO-98451: the calendars of named owners are read by their owner. Without
+    this index, MySQL starts the queries of their pending events from the
+    attendee rows, through the index above.
+  -->
+  <changeSet author="agenda" id="1.0.0-exo-98451-02">
+    <createIndex tableName="EXO_AGENDA_CALENDAR" indexName="IDX_AGENDA_CALENDAR_OWNER">
+      <column name="OWNER_ID" />
+    </createIndex>
+    <rollback>
+      <dropIndex tableName="EXO_AGENDA_CALENDAR" indexName="IDX_AGENDA_CALENDAR_OWNER" />
+    </rollback>
+  </changeSet>
+
 </databaseChangeLog>
