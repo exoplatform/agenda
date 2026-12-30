@@ -108,6 +108,9 @@ public class AgendaEventClashAlertService {
    */
   static final int                 MAX_ATTENDEES   = 200;
 
+  /** How far a date is looked for after the one an alert names. */
+  private static final int         MAX_YEARS_READ  = 10;
+
   /** The longest meeting read: the conflicts' window is a quarter at most. */
   private static final long        MAX_DAYS        = 92;
 
@@ -230,8 +233,7 @@ public class AgendaEventClashAlertService {
    * included: the attendees a change took out of it, and all of them once it is
    * cancelled, or once a series ends sooner. Each alert is then read alone: a
    * person taken out of a series may still be in one of its dates. Past
-   * {@value #MAX_ATTENDEES} people, the others' alerts stay as the change
-   * resolved them.
+   * {@value #MAX_ATTENDEES} people, the others' open alerts only are read.
    *
    * @param eventId the meeting that changed
    * @param followingId the series that holds its following dates since the
@@ -540,7 +542,8 @@ public class AgendaEventClashAlertService {
   /**
    * Asks EVA for people's alerts on a meeting, the resolved ones included, which
    * stay so while the meeting is still theirs: one request each, for the first
-   * {@value #MAX_ATTENDEES}.
+   * {@value #MAX_ATTENDEES}. Past it, one request more has everybody's open
+   * alerts read.
    *
    * @param event a meeting, a date of a series or a series
    * @param followingId the series that holds its following dates, 0 for none
@@ -548,19 +551,30 @@ public class AgendaEventClashAlertService {
    * @param identityIds the people, those that are no user ignored
    */
   private void recheckAll(Event event, long followingId, boolean shortened, Collection<Long> identityIds) {
-    if (identityIds.size() > MAX_ATTENDEES) {
+    List<String> userNames = identityIds.stream().distinct().map(this::userName).filter(Objects::nonNull).toList();
+    if (userNames.size() > MAX_ATTENDEES) {
       LOG.warn("Meeting {} is gone for {} people: the resolved alerts of the first {} only are deleted",
                event.getId(),
-               identityIds.size(),
+               userNames.size(),
                MAX_ATTENDEES);
+      broadcast(recheckOf(event, followingId, shortened));
     }
-    identityIds.stream().limit(MAX_ATTENDEES).map(this::userName).filter(Objects::nonNull).forEach(userName -> {
-      Map<String, String> recheck = isSeries(event) ? recheck(event.getId(), followingId, shortened)
-                                                    : recheck(eventKey(event), seriesIdOf(event));
+    userNames.stream().limit(MAX_ATTENDEES).forEach(userName -> {
+      Map<String, String> recheck = recheckOf(event, followingId, shortened);
       recheck.put("user", userName);
       recheck.put("settled", "true");
       broadcast(recheck);
     });
+  }
+
+  /**
+   * @param event a meeting, a date of a series or a series
+   * @param followingId the series that holds its following dates, 0 for none
+   * @param shortened whether a change ended it sooner
+   * @return the map that asks EVA for everybody's alerts open on it
+   */
+  private static Map<String, String> recheckOf(Event event, long followingId, boolean shortened) {
+    return isSeries(event) ? recheck(event.getId(), followingId, shortened) : recheck(eventKey(event), seriesIdOf(event));
   }
 
   /**
@@ -627,10 +641,9 @@ public class AgendaEventClashAlertService {
    */
   private static boolean isPastTheEnd(Event series, String key) {
     LocalDate day = Utils.getSeriesDate(series, occurrenceIdOf(key));
-    ZonedDateTime overallEnd = series.getRecurrence().getOverallEnd();
-    // Read a day further: east of UTC, the end's UTC day is the one before
-    LocalDate lastDay = overallEnd == null ? null : overallEnd.withZoneSameInstant(ZoneOffset.UTC).toLocalDate().plusDays(1);
-    return lastDay != null && (day.isAfter(lastDay) || Utils.getOccurrences(series, day, lastDay, 1).isEmpty());
+    // Not up to the stored end, too early east of UTC and for a number of dates
+    // whose rule skips months: the rule stops by itself
+    return Utils.getOccurrences(series, day, day.plusYears(MAX_YEARS_READ), 1).isEmpty();
   }
 
   /**

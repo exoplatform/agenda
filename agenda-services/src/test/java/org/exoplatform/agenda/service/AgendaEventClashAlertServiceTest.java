@@ -732,7 +732,9 @@ class AgendaEventClashAlertServiceTest {
 
   /**
    * A meeting deleted for more people than the bound has the alerts of the first
-   * ones read again, and everybody's open ones resolved. Mutant: no bound.
+   * ones read again, and everybody's open ones with one request; a person with
+   * two rows and a space take no other's place. Mutants: no bound; rows counted;
+   * the others' open alerts left.
    *
    * @throws Exception never: the services declare it
    */
@@ -744,11 +746,16 @@ class AgendaEventClashAlertServiceTest {
       people.add(attendee(id, EventAttendeeResponse.ACCEPTED));
     }
 
+    people.add(0, attendee(1L, EventAttendeeResponse.ACCEPTED));
+    when(identityManager.getIdentity("999")).thenReturn(new Identity("space", "team"));
+    people.add(0, attendee(999L, EventAttendeeResponse.ACCEPTED));
+
     service.eventDeleted(20L, event(20L, START, START.plusHours(2), "Review"), new EventAttendeeList(people));
 
-    List<Map<String, String>> broadcasts = broadcasts(401);
-    assertEquals(201, broadcasts.stream().filter(map -> map.get("scope") != null).count());
-    assertEquals(200, broadcasts.stream().filter(map -> "true".equals(map.get("settled"))).count());
+    List<Map<String, String>> broadcasts = broadcasts(403);
+    assertEquals(202, broadcasts.stream().filter(map -> map.get("scope") != null).count());
+    assertEquals(200, broadcasts.stream().filter(map -> "true".equals(map.get("settled"))).map(map -> map.get("user")).distinct().count());
+    assertEquals(1, broadcasts.stream().filter(map -> map.get("recheck") != null && map.get("user") == null).count());
   }
 
   /**

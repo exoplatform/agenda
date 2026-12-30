@@ -49,6 +49,9 @@ import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.job.DailyReminderComputingJob;
 import org.exoplatform.agenda.listener.AgendaEventClashAlertListener;
+import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
+import org.exoplatform.agenda.constant.EventRecurrenceType;
+import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.model.AgendaEventModification;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
@@ -1102,6 +1105,43 @@ public class AgendaEventClashAlertMoveTest extends BaseAgendaEventTest {
     AgendaEventModification three = save(counted, toSave -> toSave.getRecurrence().setCount(3), moverId);
     assertTrue(three.isShortened());
     assertGone(answered(three, countedItem), countedItem);
+  }
+
+  /**
+   * A series made monthly on the 31st, a number of times, goes on after the end
+   * it stores, since some months have no such day: the alert on a day before
+   * its last date is resolved, not deleted.
+   * <p>
+   * Mutant: the dates read up to the stored end.
+   *
+   * @throws Exception when a write fails unexpectedly
+   */
+  @Test
+  public void testSeriesThatSkipsMonthsIsReadPastItsStoredEnd() throws Exception { // NOSONAR
+    long moverId = Long.parseLong(testuser1Identity.getId());
+    long attendeeId = Long.parseLong(testuser2Identity.getId());
+    int year = LocalDate.now().getYear() + 1;
+    ZonedDateTime day = LocalDate.of(year, 1, 31).atTime(10, 0).atZone(ZoneId.of("UTC"));
+    ZonedDateTime september = LocalDate.of(year, 9, 12).atTime(10, 0).atZone(ZoneId.of("UTC"));
+    Event meeting = createAcceptedMeeting("Meeting A", september, september.plusHours(1), moverId, attendeeId);
+    Event series = createAcceptedSeries(day, day.plusHours(1), false, ZoneId.of("UTC"), moverId, attendeeId);
+    save(series, toSave -> toSave.getRecurrence().setUntil(LocalDate.of(year, 12, 1)), moverId);
+    String item = itemOf(meeting,
+                         computedDates(agendaEventService.getEventById(series.getId()), september, september).get(0));
+
+    AgendaEventModification monthly = save(series, toSave -> {
+      EventRecurrence recurrence = toSave.getRecurrence();
+      recurrence.setFrequency(EventRecurrenceFrequency.MONTHLY);
+      recurrence.setType(EventRecurrenceType.CUSTOM);
+      recurrence.setByMonthDay(List.of("31"));
+      recurrence.setUntil(null);
+      recurrence.setCount(6);
+    }, moverId);
+    assertTrue(monthly.isShortened());
+    assertFalse("it goes on in October", computedDates(agendaEventService.getEventById(series.getId()),
+                                                       LocalDate.of(year, 10, 31).atTime(10, 0).atZone(ZoneId.of("UTC")),
+                                                       LocalDate.of(year, 10, 31).atTime(10, 0).atZone(ZoneId.of("UTC"))).isEmpty());
+    assertResolved(answered(monthly, item), item);
   }
 
   /**
