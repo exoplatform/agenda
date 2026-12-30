@@ -36,8 +36,8 @@ import io.meeds.mcp.server.plugin.McpToolCallPrecheck;
  * Refuses before the approval card what the cancellation tools would refuse
  * after it: a cancellation that names no date, and any by a user who may not
  * edit the event. Nobody then approves « Cancel » for nothing, and the
- * assistant can say that they can only decline. An event the user can't read is
- * left to the tool's own refusal.
+ * assistant can say that they can only decline. A complete call on an
+ * event the user can't read is left to the tool's own refusal.
  */
 @Service(AgendaCancelPrecheck.BEAN_NAME)
 @Profile("mcp-server")
@@ -85,15 +85,30 @@ public class AgendaCancelPrecheck implements McpToolCallPrecheck {
    */
   @Override
   public void check(String toolName, Map<String, Object> arguments, String username) {
-    long eventId = NumberUtils.toLong(Objects.toString(arguments.get("eventId"), null));
-    Event event = eventId <= 0 ? null : agendaEventService.getEventById(eventId);
-    Identity identity = event == null ? null : identityManager.getOrCreateUserIdentity(username);
-    if (identity == null || !agendaEventService.canAccessEvent(event, identity.getIdentityId())) {
-      return;
-    }
     boolean complete = DELETE_TOOL.equals(toolName)
         || StringUtils.isNotBlank(Objects.toString(arguments.get("occurrenceId"), null));
-    AgendaEventMcpTool.checkCancellation(agendaEventService.canUpdateEvent(event, identity.getIdentityId()), complete);
+    long eventId = NumberUtils.toLong(Objects.toString(arguments.get("eventId"), null));
+    AgendaEventMcpTool.checkCancellation(!isRefusedToEdit(eventId, username), complete);
+  }
+
+  /**
+   * @param eventId the event the call names
+   * @param username the user the call runs as
+   * @return true when the user can read the event but not edit it; false for an
+   *         event they can't read or that can't be found: a complete call is
+   *         then left to the tool's own refusal, and the text of a failed
+   *         reading isn't for the model
+   */
+  private boolean isRefusedToEdit(long eventId, String username) {
+    try {
+      Event event = eventId <= 0 ? null : agendaEventService.getEventById(eventId);
+      Identity identity = event == null ? null : identityManager.getOrCreateUserIdentity(username);
+      return identity != null
+          && agendaEventService.canAccessEvent(event, identity.getIdentityId())
+          && !agendaEventService.canUpdateEvent(event, identity.getIdentityId());
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
   }
 
 }

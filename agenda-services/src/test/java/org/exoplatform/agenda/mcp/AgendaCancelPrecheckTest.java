@@ -89,6 +89,20 @@ class AgendaCancelPrecheckTest {
     assertDoesNotThrow(() -> check("delete_agenda_event", 12L, null, "nobody"));
     when(agendaEventService.canAccessEvent(event, 7L)).thenReturn(false);
     assertDoesNotThrow(() -> check("delete_agenda_event", 12L, null, "mary"));
+    assertDoesNotThrow(() -> check("cancel_agenda_event", 12L, DATE, "mary"));
+    when(agendaEventService.getEventById(14L)).thenThrow(new IllegalArgumentException("engine text"));
+    assertDoesNotThrow(() -> check("delete_agenda_event", 14L, null, "mary"));
+  }
+
+  @Test
+  void aCancellationWithoutADateIsRefusedWhateverTheEvent() {
+    when(agendaEventService.canAccessEvent(event, 7L)).thenReturn(false);
+    when(agendaEventService.getEventById(14L)).thenThrow(new IllegalArgumentException("engine text"));
+    for (Object eventId : new Object[] { null, 12L, 13L, 14L }) {
+      String text = assertThrows(IllegalArgumentException.class,
+                                 () -> check("cancel_agenda_event", eventId, null, "mary")).getMessage();
+      assertTrue(text.contains("no date was given"), text);
+    }
   }
 
   private String refusal(String tool, String date) {

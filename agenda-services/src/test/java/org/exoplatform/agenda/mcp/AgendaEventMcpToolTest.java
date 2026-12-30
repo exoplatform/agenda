@@ -395,6 +395,9 @@ class AgendaEventMcpToolTest {
   void cancelAgendaEventWithoutADateChangesNothing() throws Exception {
     when(userAcl.hasAccessPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     String notAllowed = assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, null)).getMessage();
+    // An event that is gone, or that the user can't read
+    String gone = assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID + 1, null)).getMessage();
+    assertTrue(gone.contains("no date was given"), gone);
     assertTrue(notAllowed.contains("only decline it for themselves"), notAllowed);
     when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     String noDate = assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, " ")).getMessage();

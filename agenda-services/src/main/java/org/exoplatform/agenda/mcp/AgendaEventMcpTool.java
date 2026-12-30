@@ -479,7 +479,11 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                 String.valueOf(eventId),
                                                 getCurrentUserAclIdentity());
     if (StringUtils.isBlank(occurrenceId)) {
-      checkCancellation(canEdit, false);
+      // An event the user can't read, or that is gone, says nothing of their
+      // rights on it
+      checkCancellation(canEdit
+          || !userAcl.hasAccessPermission(AgendaEventAclPlugin.OBJECT_TYPE, String.valueOf(eventId), getCurrentUserAclIdentity()),
+                        false);
     } else if (!canEdit) {
       throw new IllegalAccessException(MSG_USER_NOT_ALLOWED_TO_UPDATE.formatted(eventId));
     } else {
@@ -542,9 +546,11 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param userIdentityId identity of the user who cancels it
    * @throws IllegalAccessException when the user can't change the event
    * @throws ObjectNotFoundException when the event doesn't exist
+   * @throws AgendaException when the date can't be saved
    */
   private void cancelStoredDate(Event exceptionalOccurrence, long userIdentityId) throws IllegalAccessException,
-                                                                                  ObjectNotFoundException {
+                                                                                  ObjectNotFoundException,
+                                                                                  AgendaException {
     List<EventAttendee> attendees = getExistingEventAttendees(exceptionalOccurrence.getId());
     boolean tellInvited = ChangeNotice.isCancellationTold(exceptionalOccurrence, attendees, userIdentityId);
     agendaEventService.updateEventFields(exceptionalOccurrence.getId(),
@@ -957,8 +963,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param eventId the event
    * @throws IllegalAccessException when the user can't delete the event
    * @throws ObjectNotFoundException when the event doesn't exist
+   * @throws AgendaException when the date can't be saved
    */
-  public void deleteAgendaEvent(Long eventId) throws IllegalAccessException, ObjectNotFoundException {
+  public void deleteAgendaEvent(Long eventId) throws IllegalAccessException, ObjectNotFoundException, AgendaException {
     if (eventId == null || eventId == 0) {
       throw new IllegalArgumentException(MSG_PARAMETER_EVENT_ID_MANDATORY);
     } else if (!userAcl.hasDeletePermission(AgendaEventAclPlugin.OBJECT_TYPE,
