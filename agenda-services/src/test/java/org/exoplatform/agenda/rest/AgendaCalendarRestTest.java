@@ -80,7 +80,7 @@ class AgendaCalendarRestTest {
   @Test
   void anotherNameRightOrReaderAnswersAnotherTag() throws Exception {
     withCalendar("alice", "Personal", true);
-    withCalendar("bob", "Personal", false);
+    withCalendar("bob", "Project", true);
     String eTag = eTag(list(null));
 
     signIn("bob");
