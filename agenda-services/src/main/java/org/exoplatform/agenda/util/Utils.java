@@ -43,6 +43,7 @@ import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
+import org.exoplatform.agenda.constant.EventRecurrenceType;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.constant.EventVisibility;
 import org.exoplatform.agenda.model.*;
@@ -391,7 +392,56 @@ public class Utils {
     // Fewer days: the new one was named already, among others that stay
     boolean namedAlready = CollectionUtils.size(moved.getByDay()) < CollectionUtils.size(stored.getByDay())
         || CollectionUtils.size(moved.getByMonthDay()) < CollectionUtils.size(stored.getByMonthDay());
-    return sameDays || namedAlready ? null : moved;
+    if (sameDays || namedAlready) {
+      return null;
+    }
+    if (moved.getType() == EventRecurrenceType.WEEK_DAYS) {
+      // Its days are no longer Monday to Friday, which the page reads the type as
+      moved.setType(EventRecurrenceType.CUSTOM);
+    }
+    return moved;
+  }
+
+  /**
+   * The rule of a series given its own frequency again: what isn't given stays
+   * as it is stored, its end, its interval and the days it names, the first
+   * date's day moving with it.
+   *
+   * @param series the series as stored
+   * @param newStart the first date given to it, null when not given
+   * @param frequency the frequency given
+   * @param interval the interval given, 0 or less when not given
+   * @param until the last day given, null when not given
+   * @param count the number of dates given, 0 when not given, less than 0 for a
+   *          series without an end unless a last day is given; a number wins
+   *          over a last day
+   * @return the whole rule to save; null when the event isn't a series or has
+   *         another frequency, whose rule is then only what is given
+   */
+  public static EventRecurrence getRecurrenceGivenAgain(Event series,
+                                                        ZonedDateTime newStart,
+                                                        EventRecurrenceFrequency frequency,
+                                                        int interval,
+                                                        LocalDate until,
+                                                        int count) {
+    EventRecurrence stored = series.getRecurrence();
+    if (stored == null || stored.getFrequency() != frequency) {
+      return null;
+    }
+    EventRecurrence moved = getRecurrenceMovedTo(series, newStart);
+    EventRecurrence recurrence = moved == null ? stored.clone() : moved;
+    recurrence.setInterval(interval > 0 ? interval : Math.max(1, stored.getInterval()));
+    if (recurrence.getInterval() > 1 && recurrence.getType() == EventRecurrenceType.WEEK_DAYS) {
+      // The page reads this type as every week
+      recurrence.setType(EventRecurrenceType.CUSTOM);
+    }
+    if (count != 0 || until != null) {
+      recurrence.setCount(Math.max(0, count));
+      recurrence.setUntil(count > 0 ? null : until);
+    }
+    // The text the save compares the rules with
+    recurrence.setRrule(getICalendarRecur(recurrence, series.getTimeZoneId()).toString());
+    return recurrence;
   }
 
   /**

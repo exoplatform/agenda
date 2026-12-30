@@ -195,11 +195,11 @@
           },
           "recurrence_frequency": {
             "type": "string",
-            "description": "Optional recurrence frequency (DAILY/WEEKLY/MONTHLY/YEARLY); setting it turns the event into (or updates) a whole recurring series."
+            "description": "Optional recurrence frequency (DAILY/WEEKLY/MONTHLY/YEARLY); setting it turns the event into (or updates) a whole recurring series. Leave it out when the repetition does not change. When the frequency stays the same, an interval or an end that is not given is kept, and so are the days the series falls on: a new start moves the day of the first date only, and no day can be added or removed here, which is done in the agenda. With another frequency, the series only has what is given."
           },
           "recurrence_interval": {
             "type": "integer",
-            "description": "Recurrence interval; defaults to 1 when a frequency is given."
+            "description": "Recurrence interval; when it is not given, a series that keeps its frequency keeps its interval, and any other one has 1."
           },
           "recurrence_until": {
             "type": "string",
@@ -207,7 +207,7 @@
           },
           "recurrence_count": {
             "type": "integer",
-            "description": "Optional number of occurrences; takes precedence over recurrence_until."
+            "description": "Optional number of occurrences; takes precedence over recurrence_until. Give -1, without recurrence_until, only when the user asks for a series without an end."
           },
           "fail_on_conflict": {
             "type": "boolean",

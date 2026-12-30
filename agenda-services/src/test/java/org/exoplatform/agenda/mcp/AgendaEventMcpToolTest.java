@@ -16,6 +16,7 @@
  */
 package org.exoplatform.agenda.mcp;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -32,8 +33,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import java.time.ZoneOffset;
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -887,10 +890,11 @@ class AgendaEventMcpToolTest {
     stored.setRecurrence(weekly(1, List.of(dayCode(NEXT_START.plusDays(1)))));
     updateRepetition("weekly", 1);
     verifySeriesUpdateTells(false);
+    // Another day than the start's, which the change keeps: the same dates
     stored.setTimeZoneId(null);
     stored.setRecurrence(weekly(1, List.of(dayCode(NEXT_START.plusDays(1)))));
     updateRepetition("weekly", 1);
-    verifySeriesUpdateTells(true);
+    verifySeriesUpdateTells(false);
 
     // The same for a month's day
     stored.setRecurrence(monthly(NEXT_START.getDayOfMonth()));
@@ -898,16 +902,107 @@ class AgendaEventMcpToolTest {
     verifySeriesUpdateTells(false);
     stored.setRecurrence(monthly(NEXT_START.getDayOfMonth() == 1 ? 2 : 1));
     updateRepetition("monthly", 1);
-    verifySeriesUpdateTells(true);
+    verifySeriesUpdateTells(false);
 
-    // Every Monday and Wednesday becomes every week: other dates
+    // Every Monday and Wednesday stays so, and becomes every day once told
     stored.setRecurrence(weekly(1, List.of("MO", "WE")));
     updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+    updateRepetition("daily", 1);
     verifySeriesUpdateTells(true);
 
     stored.setRecurrence(null);
     updateRepetition("weekly", 1);
     verifySeriesUpdateTells(true);
+  }
+
+  /** A frequency given again keeps what the call leaves out; another one is a new repetition. */
+  @Test
+  void updateAgendaEventKeepsWhatIsNotGivenOfARepetition() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    LocalDate lastDay = NEXT_START.plusDays(90).toLocalDate();
+
+    assertRepetitionSaved(stored, "weekly", null, null, null, 2, 8, null, true);
+    // What some models send for an argument they leave out
+    assertRepetitionSaved(stored, "WEEKLY", 0, "", 0, 2, 8, null, true);
+    assertRepetitionSaved(stored, "weekly", 3, null, null, 3, 8, null, true);
+    assertRepetitionSaved(stored, "weekly", null, null, 5, 2, 5, null, true);
+    assertRepetitionSaved(stored, "weekly", null, lastDay.toString(), null, 2, 0, lastDay, true);
+    assertRepetitionSaved(stored, "weekly", null, null, -1, 2, 0, null, true);
+    // A last day given instead of a number of dates
+    assertRepetitionSaved(stored, "weekly", null, lastDay.toString(), -1, 2, 0, lastDay, true);
+    assertRepetitionSaved(stored, "weekly", null, lastDay.toString(), 5, 2, 5, null, true);
+
+    assertRepetitionSaved(stored, "daily", null, null, null, 1, 0, null, false);
+    assertRepetitionSaved(stored, "daily", null, null, 4, 1, 4, null, false);
+  }
+
+  /**
+   * Changes the repetition of a series on Mondays and Wednesdays, every two
+   * weeks, 8 times, and asserts the one saved.
+   */
+  private void assertRepetitionSaved(Event stored, // NOSONAR what is given, then what is expected
+                                     String frequency,
+                                     Integer interval,
+                                     String until,
+                                     Integer count,
+                                     int savedInterval,
+                                     int savedCount,
+                                     LocalDate savedUntil,
+                                     boolean daysKept) throws Exception {
+    stored.setRecurrence(weekly(2, List.of("MO", "WE")));
+    stored.getRecurrence().setCount(8);
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, frequency, interval, until, count, null, null);
+    verifySeriesUpdateTells(!(daysKept && savedInterval == 2 && savedCount == 8));
+    EventRecurrence saved = stored.getRecurrence();
+    assertEquals(savedInterval, saved.getInterval());
+    assertEquals(savedCount, saved.getCount());
+    assertEquals(savedUntil, saved.getUntil());
+    assertEquals(daysKept ? List.of("MO", "WE") : null, saved.getByDay());
+  }
+
+  /**
+   * A series over gets one more date when its first one moves a day earlier:
+   * the invited people are told, whether it stores its day or not.
+   */
+  @Test
+  void updateAgendaEventTellsOfAFinishedSeriesThatGetsADateToCome() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime tomorrow = ZonedDateTime.now(ZoneOffset.UTC).plusDays(1).withHour(12).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime start = tomorrow.minusDays(27);
+    for (List<String> days : Arrays.asList(null, List.of(dayCode(start)))) {
+      stored.setStart(start);
+      stored.setEnd(start.plusHours(1));
+      stored.setTimeZoneId(ZoneOffset.UTC);
+      stored.setRecurrence(weekly(1, days));
+      stored.getRecurrence().setUntil(tomorrow.toLocalDate());
+      stored.getRecurrence().setOverallEnd(tomorrow.minusDays(6).plusHours(1));
+      // Three days earlier, its last date was yesterday
+      assertMoveTells(false, start.minusDays(3));
+      stored.setStart(start);
+      stored.setEnd(start.plusHours(1));
+      stored.setRecurrence(weekly(1, days));
+      stored.getRecurrence().setUntil(tomorrow.toLocalDate());
+      stored.getRecurrence().setOverallEnd(tomorrow.minusDays(6).plusHours(1));
+      assertMoveTells(true, start.minusDays(1));
+    }
+  }
+
+  /**
+   * @param told whether the invited people are told
+   * @param newStart the first date given to the stored series, for one hour
+   */
+  private void assertMoveTells(boolean told, ZonedDateTime newStart) throws Exception {
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, rfc(newStart), rfc(newStart.plusHours(1)), null, null, null, null, null, null);
+    Object[] tellInvited = Mockito.mockingDetails(agendaEventService)
+                                  .getInvocations()
+                                  .stream()
+                                  .filter(call -> call.getMethod().getName().startsWith("updateEvent"))
+                                  .map(call -> call.getArgument(call.getArguments().length - 2))
+                                  .toArray();
+    assertArrayEquals(new Object[] { told }, tellInvited);
   }
 
   /** One cancelled date is told as cancelled, once, and to somebody only. */

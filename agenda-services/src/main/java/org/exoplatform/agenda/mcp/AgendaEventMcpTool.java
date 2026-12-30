@@ -764,10 +764,12 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param location its new location, unchanged when null
    * @param start its new start, unchanged when blank
    * @param end its new end, unchanged when blank
-   * @param recurrenceFrequency its recurrence frequency, none to keep it
+   * @param recurrenceFrequency its recurrence frequency, none to keep it; with
+   *          the frequency it has already, what isn't given below is kept
    * @param recurrenceInterval its recurrence interval
    * @param recurrenceUntil the end of its recurrence
-   * @param recurrenceCount its number of occurrences
+   * @param recurrenceCount its number of occurrences, -1 to remove its end
+   *          when no other end is given
    * @param failOnConflict true to abort the update when an attendee is busy
    * @param acceptLostDates true when the user accepts to lose the dates of the
    *          series changed or answered on their own that it no longer has
@@ -807,7 +809,12 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       throw new ObjectNotFoundException("Agenda Event with id %s not found".formatted(eventId));
     }
     checkDatePollNotMoved(existingEvent, start, end);
-    EventRecurrence recurrence = buildRecurrence(recurrenceFrequency, recurrenceInterval, recurrenceUntil, recurrenceCount);
+    EventRecurrence recurrence = buildRecurrence(existingEvent,
+                                                 start,
+                                                 recurrenceFrequency,
+                                                 recurrenceInterval,
+                                                 recurrenceUntil,
+                                                 recurrenceCount);
     if (!Boolean.TRUE.equals(acceptLostDates)) {
       checkNoDateLost(eventId, findLostDates(agendaEventService, existingEvent, start, end, recurrence, userIdentityId));
     }
@@ -1595,6 +1602,39 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     return agendaAvailabilityService.rankDateOptionsByAvailability(dateOptions,
                                                                    toIdentityIds(attendees),
                                                                    getCurrentUserIdentityId());
+  }
+
+  /**
+   * Builds the repetition a change of an event saves: the stored one completed
+   * with what is given when its frequency is given again, a new one otherwise.
+   *
+   * @param stored the event as stored
+   * @param start new start, null when not given
+   * @param frequency its frequency
+   * @param interval its interval
+   * @param until its last day, read when no count is given
+   * @param count its number of dates, less than 0 to remove its end when no
+   *          last day is given
+   * @return the repetition, null when no frequency is given
+   */
+  static EventRecurrence buildRecurrence(Event stored, // NOSONAR the arguments of one call
+                                         String start,
+                                         String frequency,
+                                         Integer interval,
+                                         String until,
+                                         Integer count) {
+    EventRecurrence given = buildRecurrence(frequency, interval, until, count);
+    if (given == null) {
+      return null;
+    }
+    EventRecurrence completed =
+                              Utils.getRecurrenceGivenAgain(stored,
+                                                            ChangeNotice.toEventDate(start, stored.isAllDay(), false),
+                                                            given.getFrequency(),
+                                                            interval == null ? 0 : interval,
+                                                            given.getUntil(),
+                                                            count == null ? 0 : count);
+    return completed == null ? given : completed;
   }
 
   /**

@@ -22,8 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneId;
@@ -186,6 +188,25 @@ class AgendaDatePollMovePrecheckTest {
 
     when(agendaEventService.getOccurrencesLostByChange(eq(12L), any(), any(), any(), eq(7L))).thenThrow(new IllegalArgumentException("engine text"));
     assertDoesNotThrow(() -> check(12L, "2027-03-02T09:00:00Z", null));
+  }
+
+  /** The dates lost are looked for with the repetition the tool saves: what the call leaves out is kept. */
+  @Test
+  void theRepetitionCheckedKeepsWhatIsNotGiven() throws Exception {
+    event.setStatus(EventStatus.CONFIRMED);
+    EventRecurrence stored = new EventRecurrence();
+    stored.setFrequency(EventRecurrenceFrequency.WEEKLY);
+    stored.setInterval(2);
+    stored.setCount(8);
+    event.setRecurrence(stored);
+
+    precheck.check("update_agenda_event", new HashMap<>(Map.of("eventId", 12, "recurrenceFrequency", "weekly")), "mary");
+
+    verify(agendaEventService).getOccurrencesLostByChange(eq(12L),
+                                                          any(),
+                                                          any(),
+                                                          argThat(checked -> checked.getCount() == 8 && checked.getInterval() == 2),
+                                                          eq(7L));
   }
 
   @Test

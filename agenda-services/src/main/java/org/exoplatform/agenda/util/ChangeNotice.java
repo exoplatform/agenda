@@ -24,7 +24,6 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -231,10 +230,19 @@ public final class ChangeNotice {
     if (!overBefore || storedDates.read().stream().anyMatch(ChangeNotice::isToCome)) {
       return false;
     }
-    if (sameRule && !unknownEnd) {
+    boolean sameStart = newStart.toInstant().equals(stored.getStart().toInstant());
+    boolean endless = storedRecurrence.getUntil() == null && storedRecurrence.getCount() <= 0;
+    if (sameRule && (sameStart || endless) && !unknownEnd) {
       return isPast(lastEnd.plus(Duration.between(stored.getEnd(), newEnd)));
     }
-    return !hasDateToCome(stored, newStart, newEnd, sameRule ? storedRecurrence : recurrence);
+    // Another first date can leave room for one more before the last day of the
+    // series. The rule looked at is the one the save writes
+    EventRecurrence saved = recurrence;
+    if (sameRule) {
+      EventRecurrence moved = Utils.getRecurrenceMovedTo(stored, newStart);
+      saved = moved == null ? storedRecurrence : moved;
+    }
+    return !hasDateToCome(stored, newStart, newEnd, saved);
   }
 
   /**
@@ -310,10 +318,11 @@ public final class ChangeNotice {
   }
 
   /**
-   * Compares the stored repetition with the one the tool builds, which gives
-   * no day of the week, of the month or the like: the event then repeats on
-   * its start's own day. The page stores that day, which is the same
-   * repetition; any other stored day is lost, and the dates change.
+   * Compares the stored repetition with the one the tool builds: the stored one
+   * completed, or a new one, which gives no day of the week, of the month or
+   * the like. The event then repeats on its start's own day. The page stores
+   * that day, which is the same repetition; any other stored day is lost, and
+   * the dates change.
    *
    * @param event the event as stored
    * @param given the repetition given
@@ -330,19 +339,29 @@ public final class ChangeNotice {
     boolean yearly = stored.getFrequency() == EventRecurrenceFrequency.YEARLY;
     boolean monthly = stored.getFrequency() == EventRecurrenceFrequency.MONTHLY;
     return stored.getFrequency() == given.getFrequency()
-        && Math.max(1, stored.getInterval()) == given.getInterval()
+        && Math.max(1, stored.getInterval()) == Math.max(1, given.getInterval())
         && stored.getCount() == given.getCount()
         && Objects.equals(stored.getUntil(), given.getUntil())
-        && isNoneOrOnly(stored.getByDay(), weekly ? start.getDayOfWeek().name().substring(0, 2) : null)
-        && isNoneOrOnly(stored.getByMonthDay(), monthly || yearly ? String.valueOf(start.getDayOfMonth()) : null)
-        && isNoneOrOnly(stored.getByMonth(), yearly ? String.valueOf(start.getMonthValue()) : null)
-        && Stream.of(stored.getByYearDay(),
-                     stored.getByWeekNo(),
-                     stored.getBySetPos(),
-                     stored.getByHour(),
-                     stored.getByMinute(),
-                     stored.getBySecond())
-                 .allMatch(CollectionUtils::isEmpty);
+        && isSameDays(stored.getByDay(), given.getByDay(), weekly ? start.getDayOfWeek().name().substring(0, 2) : null)
+        && isSameDays(stored.getByMonthDay(), given.getByMonthDay(), monthly || yearly ? String.valueOf(start.getDayOfMonth()) : null)
+        && isSameDays(stored.getByMonth(), given.getByMonth(), yearly ? String.valueOf(start.getMonthValue()) : null)
+        && isSameDays(stored.getByYearDay(), given.getByYearDay(), null)
+        && isSameDays(stored.getByWeekNo(), given.getByWeekNo(), null)
+        && isSameDays(stored.getBySetPos(), given.getBySetPos(), null)
+        && isSameDays(stored.getByHour(), given.getByHour(), null)
+        && isSameDays(stored.getByMinute(), given.getByMinute(), null)
+        && isSameDays(stored.getBySecond(), given.getBySecond(), null);
+  }
+
+  /**
+   * @param stored values of the stored repetition
+   * @param given the same values of the one given
+   * @param own the value the start gives, null for none
+   * @return true when they are the same, or when none is given and nothing but
+   *         the start's own value is stored
+   */
+  private static boolean isSameDays(List<String> stored, List<String> given, String own) {
+    return CollectionUtils.isEmpty(given) ? isNoneOrOnly(stored, own) : given.equals(stored);
   }
 
   /**

@@ -120,7 +120,9 @@ public class AgendaDatePollMovePrecheck implements McpToolCallPrecheck {
   private List<String> findLostDates(Event event, String start, String end, Map<String, Object> arguments, String username) {
     try {
       EventRecurrence recurrence =
-                                 AgendaEventMcpTool.buildRecurrence(toText(arguments.get("recurrenceFrequency")),
+                                 AgendaEventMcpTool.buildRecurrence(event,
+                                                                    start,
+                                                                    toText(arguments.get("recurrenceFrequency")),
                                                                     NumberUtils.toInt(toText(arguments.get("recurrenceInterval"))),
                                                                     toText(arguments.get("recurrenceUntil")),
                                                                     NumberUtils.toInt(toText(arguments.get("recurrenceCount"))));
