@@ -37,9 +37,11 @@ import org.json.simple.parser.JSONParser;
 import org.json.simple.parser.ParseException;
 
 import org.exoplatform.agenda.constant.EventStatus;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.AgendaEventSearchFilter;
 import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.storage.AgendaEventStorage;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.commons.search.es.ElasticSearchException;
 import org.exoplatform.commons.search.es.client.ElasticSearchingClient;
@@ -235,6 +237,8 @@ public class AgendaSearchConnector {
         eventSearchResult.setStatus(status == null ? EventStatus.CONFIRMED : EventStatus.valueOf(status));
         eventSearchResult.setRecurrent(agendaEventStorage.isRecurrentEvent(id));
         results.add(eventSearchResult);
+      } catch (UncomputableRecurrenceException e) {
+        RecurrenceRules.reportLeftOut(e);
       } catch (Exception e) {
         LOG.warn("Error processing event search result item, ignore it from results", e);
       }

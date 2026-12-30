@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -50,6 +51,8 @@ import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.constant.ReminderPeriodType;
+import org.exoplatform.agenda.exception.AgendaException;
+import org.exoplatform.agenda.exception.AgendaExceptionType;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventCollectionModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
@@ -837,6 +840,75 @@ class AgendaEventMcpToolTest {
                                 eq(false),
                                 eq(USER_IDENTITY_ID));
     verify(agendaEventService, never()).updateEventFields(anyLong(), any(), anyBoolean(), anyBoolean(), anyLong());
+  }
+
+  // --- a recurrence the save refuses -------------------------------------------
+
+  @Test
+  void createAgendaEventWithARecurrenceThatCantBeComputedSaysSo() throws Exception {
+    when(userAcl.hasPermission(any(),
+                               eq(String.valueOf(SPACE_ID)),
+                               any(),
+                               any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    when(agendaEventService.createEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), eq(USER_IDENTITY_ID)))
+        .thenThrow(new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE));
+
+    IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+                                                    () -> tool.createAgendaEvent(SPACE_ID,
+                                                                                 "Kickoff",
+                                                                                 null,
+                                                                                 null,
+                                                                                 "2026-07-20T09:00:00Z",
+                                                                                 "2026-07-20T10:00:00Z",
+                                                                                 null,
+                                                                                 "daily",
+                                                                                 1,
+                                                                                 null,
+                                                                                 5,
+                                                                                 null,
+                                                                                 null));
+
+    assertEquals("This recurrence can't be computed.", refusal.getMessage());
+  }
+
+  @Test
+  void updateAgendaEventWithARecurrenceThatCantBeComputedSaysSo() throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    Event existing = buildEvent(EVENT_ID, CALENDAR_ID, START, END, EventStatus.CONFIRMED);
+    when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(existing);
+    when(agendaEventService.updateEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), eq(USER_IDENTITY_ID)))
+        .thenThrow(new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE));
+
+    IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+                                                    () -> tool.updateAgendaEvent(EVENT_ID,
+                                                                                 null,
+                                                                                 null,
+                                                                                 null,
+                                                                                 null,
+                                                                                 null,
+                                                                                 "weekly",
+                                                                                 null,
+                                                                                 "2026-09-01T00:00:00Z",
+                                                                                 null,
+                                                                                 null));
+
+    assertEquals("This recurrence can't be computed.", refusal.getMessage());
+  }
+
+  @Test
+  void confirmDatePollThatTheSaveRefusesSaysSo() throws Exception {
+    EventDateOption option = new EventDateOption(10L, EVENT_ID, START, END, false, false, null);
+    when(agendaEventDatePollService.getEventDateOption(eq(10L), eq(ZoneOffset.UTC))).thenReturn(option);
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    AgendaException cause = new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE);
+    doThrow(new IllegalStateException("refused", cause)).when(agendaEventService)
+                                                       .selectEventDateOption(EVENT_ID, 10L, USER_IDENTITY_ID);
+
+    IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class, () -> tool.confirmDatePoll(10L));
+
+    assertEquals("This recurrence can't be computed.", refusal.getMessage());
   }
 
   // --- invite_users / invite_space happy paths --------------------------------

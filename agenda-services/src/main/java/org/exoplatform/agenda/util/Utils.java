@@ -25,6 +25,7 @@ import java.time.*;
 import java.util.*;
 import java.util.Date;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -44,6 +45,7 @@ import org.exoplatform.agenda.constant.EventAvailability;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.constant.EventVisibility;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.plugin.AgendaGuestUserIdentityProvider;
@@ -250,7 +252,7 @@ public class Utils {
 
     VEvent vevent = new VEvent(startDateTime, endDateTime, event.getSummary());
     EventRecurrence recurrence = event.getRecurrence();
-    Recur recur = getICalendarRecur(recurrence, timeZone);
+    Recur recur = computed(event, () -> getICalendarRecur(recurrence, timeZone));
     vevent.getProperties().add(new RRule(recur));
 
     ZonedDateTime fromTime = from.atStartOfDay(timeZone);
@@ -267,8 +269,11 @@ public class Utils {
     ical4jFrom.setTimeZone(ical4jTimezone);
     DateTime ical4jTo = new DateTime(Date.from(toTime.toInstant()));
     ical4jTo.setTimeZone(ical4jTimezone);
-    DateList dates = limit > 0 ? recur.getDates(startDateTime, ical4jFrom, ical4jTo, null, limit)
-                               : recur.getDates(startDateTime, ical4jFrom, ical4jTo, null);
+    DateTime periodStart = ical4jFrom;
+    DateTime periodEnd = ical4jTo;
+    DateList dates = computed(event,
+                              () -> limit > 0 ? recur.getDates(startDateTime, periodStart, periodEnd, null, limit)
+                                              : recur.getDates(startDateTime, periodStart, periodEnd, null));
     if (dates == null || dates.isEmpty()) {
       return Collections.emptyList();
     }
@@ -290,7 +295,7 @@ public class Utils {
     }
     Period period = new Period(ical4jFrom, ical4jTo);
     period.setTimeZone(ical4jTimezone);
-    PeriodList list = vevent.calculateRecurrenceSet(period);
+    PeriodList list = computed(event, () -> vevent.calculateRecurrenceSet(period));
 
     List<Event> occurrences = new ArrayList<>();
 
@@ -313,6 +318,23 @@ public class Utils {
       occurrences.add(occurrence);
     }
     return occurrences;
+  }
+
+  /**
+   * Runs one step of the computation of a series' dates.
+   *
+   * @param event the series
+   * @param computation the step
+   * @return its result
+   * @throws UncomputableRecurrenceException when the calendar library refuses
+   *           the recurrence
+   */
+  private static <T> T computed(Event event, Supplier<T> computation) {
+    try {
+      return computation.get();
+    } catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException e) {
+      throw new UncomputableRecurrenceException(event.getId(), e);
+    }
   }
 
   public static ZonedDateTime getOccurrenceId(boolean allDay, DateTime eventStartDate, ZoneId eventStartDateTimeZone) {

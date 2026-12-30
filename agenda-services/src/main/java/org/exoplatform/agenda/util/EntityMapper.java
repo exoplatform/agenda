@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.entity.*;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.services.log.ExoLogger;
@@ -181,6 +182,62 @@ public class EntityMapper {
     return event;
   }
 
+  /**
+   * The dates a write of a series computes to find where it starts and ends:
+   * up to its until or its count, and over two months when it has no end.
+   */
+  static PeriodList writtenDates(EventRecurrence recurrence,
+                                 Recur recur,
+                                 String summary,
+                                 boolean allDay,
+                                 ZonedDateTime start,
+                                 ZonedDateTime end,
+                                 ZoneId eventZoneId,
+                                 TimeZone ical4jTimezone) {
+    DateTime startDateTime = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
+    DateTime endDateTime = new DateTime(Date.from(end.toInstant()), ical4jTimezone);
+
+    VEvent vevent = new VEvent(startDateTime, endDateTime, summary);
+    vevent.getProperties().add(new RRule(recur));
+
+    DateTime ical4jFrom = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
+
+    ZonedDateTime untilDateTime;
+    if (recurrence.getUntil() != null) {
+      untilDateTime = recurrence.getUntil().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
+    } else if (recurrence.getCount() > 0) {
+      if (allDay) {
+        untilDateTime = end.toLocalDate().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
+      } else {
+        untilDateTime = end.withZoneSameInstant(eventZoneId).plusSeconds(1);
+      }
+      long countIntervals = (long) recurrence.getInterval() * recurrence.getCount();
+      switch (recurrence.getFrequency()) {
+        case YEARLY:
+          untilDateTime = untilDateTime.plusYears(countIntervals);
+          break;
+        case MONTHLY:
+          untilDateTime = untilDateTime.plusMonths(countIntervals);
+          break;
+        case WEEKLY:
+          untilDateTime = untilDateTime.plusWeeks(countIntervals);
+          break;
+        case DAILY:
+          untilDateTime = untilDateTime.plusDays(countIntervals);
+          break;
+        default:
+          break;
+      }
+    } else {
+      untilDateTime = end.plusMonths(2);
+    }
+    DateTime ical4jTo = new DateTime(Date.from(untilDateTime.toInstant()), ical4jTimezone);
+
+    Period period = new Period(ical4jFrom, ical4jTo);
+    period.setTimeZone(ical4jTimezone);
+    return vevent.calculateRecurrenceSet(period);
+  }
+
   public static EventEntity toEntity(Event event) {
     ZoneId eventZoneId = event.getTimeZoneId() == null ? ZoneOffset.UTC : event.getTimeZoneId();
     // iCal4j doesn't recognize ZoneOffset.UTC, thus we use here
@@ -257,52 +314,27 @@ public class EntityMapper {
       eventEntity.setEndDate(AgendaDateUtils.toDate(endUTC));
     } else if (event.getStatus() != EventStatus.CANCELLED) {
       DateTime startDateTime = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
-      DateTime endDateTime = new DateTime(Date.from(end.toInstant()), ical4jTimezone);
-
-      VEvent vevent = new VEvent(startDateTime, endDateTime, event.getSummary());
       Recur recur = Utils.getICalendarRecur(recurrence, eventZoneId);
-      vevent.getProperties().add(new RRule(recur));
-
-      DateTime ical4jFrom = new DateTime(Date.from(start.toInstant()), ical4jTimezone);
-
-      ZonedDateTime untilDateTime = null;
-      boolean neverEnds = true;
-      if (recurrence.getUntil() != null) {
-        neverEnds = false;
-        untilDateTime = recurrence.getUntil().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
-      } else if (recurrence.getCount() > 0) {
-        neverEnds = false;
-        if (event.isAllDay()) {
-          untilDateTime = end.toLocalDate().atStartOfDay(eventZoneId).withHour(23).withMinute(59).withSecond(59);
-        } else {
-          untilDateTime = end.withZoneSameInstant(eventZoneId).plusSeconds(1);
+      boolean neverEnds = recurrence.getUntil() == null && recurrence.getCount() <= 0;
+      PeriodList list;
+      try {
+        list = writtenDates(recurrence,
+                            recur,
+                            event.getSummary(),
+                            event.isAllDay(),
+                            start,
+                            end,
+                            eventZoneId,
+                            ical4jTimezone);
+      } catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException | DateTimeException e) {
+        if (recurrence.getOverallStart() == null) {
+          throw e;
         }
-        int countIntervals = recurrence.getInterval() * recurrence.getCount();
-        switch (recurrence.getFrequency()) {
-          case YEARLY:
-            untilDateTime = untilDateTime.plusYears(countIntervals);
-            break;
-          case MONTHLY:
-            untilDateTime = untilDateTime.plusMonths(countIntervals);
-            break;
-          case WEEKLY:
-            untilDateTime = untilDateTime.plusWeeks(countIntervals);
-            break;
-          case DAILY:
-            untilDateTime = untilDateTime.plusDays(countIntervals);
-            break;
-          default:
-            break;
-        }
-      } else {
-        neverEnds = true;
-        untilDateTime = end.plusMonths(2);
+        // A stored rule the library can't compute: a change that moves no date
+        // of the series, a title for instance, keeps the start and end it had
+        keepOverallDates(eventEntity, event.isAllDay(), recurrence);
+        return eventEntity;
       }
-      DateTime ical4jTo = new DateTime(Date.from(untilDateTime.toInstant()), ical4jTimezone);
-
-      Period period = new Period(ical4jFrom, ical4jTo);
-      period.setTimeZone(ical4jTimezone);
-      PeriodList list = vevent.calculateRecurrenceSet(period);
 
       Period firstOccurrencePeriod =
                                    list.isEmpty() ? null
@@ -364,6 +396,18 @@ public class EntityMapper {
     return eventEntity;
   }
 
+  private static void keepOverallDates(EventEntity eventEntity, boolean allDay, EventRecurrence recurrence) {
+    ZonedDateTime overallStart = recurrence.getOverallStart();
+    ZonedDateTime overallEnd = recurrence.getOverallEnd();
+    if (allDay) {
+      overallStart = overallStart.toLocalDate().atStartOfDay(ZoneOffset.UTC);
+      overallEnd = overallEnd == null ? null
+                                      : overallEnd.toLocalDate().atStartOfDay(ZoneOffset.UTC).plusDays(1).minusSeconds(1);
+    }
+    eventEntity.setStartDate(AgendaDateUtils.toDate(overallStart));
+    eventEntity.setEndDate(AgendaDateUtils.toDate(overallEnd));
+  }
+
   public static EventRecurrence fromEntity(EventRecurrenceEntity recurrenceEntity, EventEntity eventEntity) {
     EventRecurrence recurrence = new EventRecurrence();
     recurrence.setId(recurrenceEntity.getId());
@@ -401,8 +445,10 @@ public class EntityMapper {
     Recur recur;
     try {
       recur = new Recur(recurrence.getRrule());
-    } catch (ParseException e) {
-      throw new IllegalStateException("Error parsing RRULE of recurrence of event " + eventEntity.getId(), e);
+    } catch (ParseException | IllegalArgumentException | IndexOutOfBoundsException e) {
+      // The parser reports a value out of its range, or a malformed one, with
+      // any of these
+      throw new UncomputableRecurrenceException(eventEntity.getId(), e);
     }
     EventRecurrenceFrequency frequency = EventRecurrenceFrequency.valueOf(recur.getFrequency().name());
     recurrence.setFrequency(frequency);

@@ -32,8 +32,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import org.exoplatform.agenda.constant.EventStatus;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.storage.AgendaEventConferenceStorage;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -136,7 +138,13 @@ public class AgendaConferenceEventServiceImpl implements AgendaConferenceEventSe
                      .forEach(match -> seriesIds.add(match.seriesId()));
     List<Event> spanning = new ArrayList<>();
     List<Event> series = new ArrayList<>();
-    seriesIds.forEach(seriesId -> collect(seriesId, providerType, callId, moment, grace, identityId, spanning, series));
+    seriesIds.forEach(seriesId -> {
+      try {
+        collect(seriesId, providerType, callId, moment, grace, identityId, spanning, series);
+      } catch (UncomputableRecurrenceException e) {
+        RecurrenceRules.reportLeftOut(e);
+      }
+    });
     // Stream#max keeps the first of equal elements: between candidates
     // starting together, the series created first, the links coming by series.
     return spanning.stream()
