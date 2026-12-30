@@ -283,6 +283,64 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * {@inheritDoc}
    */
   @Override
+  public List<Event> getOccurrencesLostByChange(long seriesId,
+                                                ZonedDateTime start,
+                                                ZonedDateTime end,
+                                                EventRecurrence recurrence,
+                                                long userIdentityId) throws IllegalAccessException, ObjectNotFoundException {
+    Event series = agendaEventStorage.getEventById(seriesId);
+    if (series == null) {
+      throw new ObjectNotFoundException("Event with id " + seriesId + " is not found");
+    }
+    if (!canUpdateEvent(series, userIdentityId)) {
+      throw new IllegalAccessException("User " + userIdentityId + " is not allowed to update event with id " + seriesId);
+    }
+    if (series.getRecurrence() == null) {
+      return Collections.emptyList();
+    }
+    Event changed = series.clone();
+    changed.setStart(start == null ? series.getStart() : start);
+    changed.setEnd(end == null ? series.getEnd() : end);
+    changed.setRecurrence(recurrence == null ? series.getRecurrence() : recurrence);
+    if (!datesOrRuleChanged(series, changed)) {
+      return Collections.emptyList();
+    }
+    // The save's own two rules: the date is no longer produced, and its row
+    // carries something of its own
+    List<Event> dropped = readExceptionalOccurrences(seriesId).stream()
+                                                              .filter(row -> row.getStatus() != EventStatus.CANCELLED
+                                                                  && row.getOccurrence() != null
+                                                                  && row.getOccurrence().getId() != null
+                                                                  && !seriesStillProducesOccurrence(changed,
+                                                                                                    row.getOccurrence().getId()))
+                                                              .toList();
+    if (dropped.isEmpty()) {
+      return dropped;
+    }
+    OccurrenceLists seriesLists = readOccurrenceLists(seriesId);
+    return dropped.stream()
+                  .filter(row -> carriesUserIntent(row,
+                                                   series,
+                                                   row.getOccurrence().getId(),
+                                                   readOccurrenceLists(row.getId()),
+                                                   seriesLists))
+                  .toList();
+  }
+
+  /**
+   * @param eventId a series, or one of its stored dates
+   * @return its attendees, conferences and reminders as stored
+   */
+  private OccurrenceLists readOccurrenceLists(long eventId) {
+    return new OccurrenceLists(attendeeService.getEventAttendees(eventId).getEventAttendees(),
+                               conferenceService.getEventConferences(eventId),
+                               reminderService.getEventReminders(eventId));
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
   public Event getExceptionalOccurrenceEvent(long eventId, ZonedDateTime occurrenceId) {
     Event series = agendaEventStorage.getEventById(eventId);
     return series == null ? null : agendaEventStorage.findExceptionalOccurrence(series, occurrenceId);

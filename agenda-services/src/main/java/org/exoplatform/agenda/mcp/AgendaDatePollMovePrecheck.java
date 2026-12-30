@@ -17,7 +17,9 @@
 package org.exoplatform.agenda.mcp;
 
 import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.commons.lang3.math.NumberUtils;
@@ -26,14 +28,18 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.service.AgendaEventService;
+import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.social.core.manager.IdentityManager;
 
 import io.meeds.mcp.server.plugin.McpToolCallPrecheck;
 
 /**
- * Refuses to move a date poll before the approval card, so that nobody
- * approves a change the tool would then refuse. A call this check can't read,
+ * Refuses to move a date poll before the approval card, and to change a series
+ * that would lose dates changed or answered on their own unless the call says
+ * the user accepts it, so that nobody approves a change the tool would then
+ * refuse. A call this check can't read,
  * or an event the user can't, is left to the tool's own refusal.
  */
 @Service(AgendaDatePollMovePrecheck.BEAN_NAME)
@@ -45,6 +51,9 @@ public class AgendaDatePollMovePrecheck implements McpToolCallPrecheck {
 
   /** The tool that changes an event's start and end. */
   static final String              TOOL      = "update_agenda_event";
+
+  /** The argument that says the user accepts to lose dates of a series. */
+  static final String              ACCEPT_LOST_DATES = "acceptLostDates";
 
   private final AgendaEventService agendaEventService;
 
@@ -74,14 +83,15 @@ public class AgendaDatePollMovePrecheck implements McpToolCallPrecheck {
    * @param arguments the call arguments
    * @param username the user the call runs as
    * @throws IllegalArgumentException when the event is a date poll and its
-   *           start or its end would change
+   *           start or its end would change, or when dates of a series would be
+   *           lost and the call doesn't say the user accepts it
    */
   @Override
   public void check(String toolName, Map<String, Object> arguments, String username) {
     String start = toText(arguments.get("start"));
     String end = toText(arguments.get("end"));
     long eventId = NumberUtils.toLong(toText(arguments.get("eventId")));
-    if (eventId <= 0 || (start == null && end == null)) {
+    if (eventId <= 0 || (start == null && end == null && arguments.get("recurrenceFrequency") == null)) {
       return;
     }
     Event event = findEvent(eventId, username);
@@ -92,6 +102,34 @@ public class AgendaDatePollMovePrecheck implements McpToolCallPrecheck {
       AgendaEventMcpTool.checkDatePollNotMoved(event, start, end);
     } catch (DateTimeException e) {
       // The tool refuses the date itself, with its own message
+      return;
+    }
+    if (!Boolean.parseBoolean(toText(arguments.get(ACCEPT_LOST_DATES)))) {
+      AgendaEventMcpTool.checkNoDateLost(eventId, findLostDates(event, start, end, arguments, username));
+    }
+  }
+
+  /**
+   * @param event the event the call names
+   * @param start its new start, or null
+   * @param end its new end, or null
+   * @param arguments the call arguments
+   * @param username the user the call runs as
+   * @return the dates the change would lose, empty when they can't be read: the
+   *         tool then refuses the call itself
+   */
+  private List<LocalDate> findLostDates(Event event, String start, String end, Map<String, Object> arguments, String username) {
+    try {
+      EventRecurrence recurrence =
+                                 AgendaEventMcpTool.buildRecurrence(toText(arguments.get("recurrenceFrequency")),
+                                                                    NumberUtils.toInt(toText(arguments.get("recurrenceInterval"))),
+                                                                    toText(arguments.get("recurrenceUntil")),
+                                                                    NumberUtils.toInt(toText(arguments.get("recurrenceCount"))));
+      long userIdentityId = identityManager.getOrCreateUserIdentity(username).getIdentityId();
+      return AgendaEventMcpTool.findLostDates(agendaEventService, event, start, end, recurrence, userIdentityId);
+    } catch (IllegalAccessException | ObjectNotFoundException | IllegalArgumentException | DateTimeException
+        | StringIndexOutOfBoundsException e) {
+      return List.of();
     }
   }
 

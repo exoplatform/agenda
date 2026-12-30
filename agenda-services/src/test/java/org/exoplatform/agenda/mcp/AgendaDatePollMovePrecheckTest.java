@@ -18,14 +18,18 @@ package org.exoplatform.agenda.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,11 +37,13 @@ import org.junit.jupiter.api.Test;
 
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventOccurrence;
+import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.manager.IdentityManager;
 
-/** A date poll is refused a new start or end before the approval card. */
+/** What a change of an event is refused for, before the approval card. */
 class AgendaDatePollMovePrecheckTest {
 
   private static final ZonedDateTime START = ZonedDateTime.of(2027, 3, 1, 9, 0, 0, 0, ZoneOffset.UTC);
@@ -98,6 +104,39 @@ class AgendaDatePollMovePrecheckTest {
 
     when(agendaEventService.getEventById(12L, ZoneOffset.UTC, 7L)).thenThrow(new IllegalAccessException());
     assertDoesNotThrow(() -> check(12L, "2027-03-02T09:00:00Z", null));
+  }
+
+  @Test
+  void aSeriesLosesNoDateUnlessTheUserAcceptsIt() throws Exception {
+    event.setStatus(EventStatus.CONFIRMED);
+    event.setRecurrence(new EventRecurrence());
+    Event lost = new Event();
+    lost.setOccurrence(new EventOccurrence(START.plusDays(7), true, false));
+    when(agendaEventService.getOccurrencesLostByChange(eq(12L), any(), any(), any(), eq(7L))).thenReturn(List.of(lost));
+
+    String message = assertThrows(IllegalArgumentException.class, () -> check(12L, "2027-03-02T09:00:00Z", null)).getMessage();
+    assertTrue(message.contains("2027-03-08"), message);
+    Map<String, Object> repetition = new HashMap<>(Map.of("eventId", 12, "recurrenceFrequency", "daily"));
+    assertThrows(IllegalArgumentException.class, () -> precheck.check("update_agenda_event", repetition, "mary"));
+    repetition.put("acceptLostDates", true);
+    assertDoesNotThrow(() -> precheck.check("update_agenda_event", repetition, "mary"));
+    // No date nor repetition given: nothing can be lost
+    assertDoesNotThrow(() -> check(12L, null, null));
+
+    when(agendaEventService.getOccurrencesLostByChange(eq(12L), any(), any(), any(), eq(7L))).thenThrow(new IllegalArgumentException("engine text"));
+    assertDoesNotThrow(() -> check(12L, "2027-03-02T09:00:00Z", null));
+  }
+
+  @Test
+  void noStandingApprovalCoversTheLossOfDates() {
+    AgendaLostDatesGrantConstraintEvaluator evaluator = new AgendaLostDatesGrantConstraintEvaluator();
+    assertTrue(evaluator.supports("update_agenda_event"));
+    assertFalse(evaluator.supports("create_agenda_event"));
+    assertTrue(evaluator.allowsStandingApproval("update_agenda_event", Map.of("eventId", 12)));
+    assertTrue(evaluator.allowsStandingApproval("update_agenda_event", Map.of("acceptLostDates", false)));
+    assertFalse(evaluator.allowsStandingApproval("update_agenda_event", Map.of("acceptLostDates", true)));
+    assertFalse(evaluator.allowsStandingApproval("update_agenda_event", Map.of("acceptLostDates", "yes")));
+    assertNull(evaluator.proposeConstraint("update_agenda_event", Map.of()));
   }
 
   private void check(Object eventId, String start, String end) {

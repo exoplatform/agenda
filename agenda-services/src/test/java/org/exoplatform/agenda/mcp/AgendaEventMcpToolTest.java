@@ -320,14 +320,14 @@ class AgendaEventMcpToolTest {
   @Test
   void updateAgendaEventWithoutEventIdFails() throws Exception {
     assertThrows(IllegalArgumentException.class,
-                 () -> tool.updateAgendaEvent(null, "summary", null, null, null, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(null, "summary", null, null, null, null, null, null, null, null, null, null));
   }
 
   @Test
   void updateAgendaEventWithoutPermissionFails() throws Exception {
     when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(false);
     assertThrows(IllegalAccessException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, "summary", null, null, null, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, "summary", null, null, null, null, null, null, null, null, null, null));
   }
 
   // --- delete_agenda_event -------------------------------------------------
@@ -795,7 +795,7 @@ class AgendaEventMcpToolTest {
     when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(existing);
 
     AgendaEventModel model =
-                           tool.updateAgendaEvent(EVENT_ID, "New summary", null, null, null, null, null, null, null, null, null);
+                           tool.updateAgendaEvent(EVENT_ID, "New summary", null, null, null, null, null, null, null, null, null, null);
 
     assertNotNull(model);
     assertTrue(model.getConflicts().isAllAvailable());
@@ -826,7 +826,7 @@ class AgendaEventMcpToolTest {
                            null,
                            null,
                            null,
-                           null);
+                           null, null);
 
     verify(agendaEventService).updateEventFields(EVENT_ID,
                                                  Map.of("start",
@@ -861,7 +861,7 @@ class AgendaEventMcpToolTest {
   void updateAgendaEventTellsNobodyWhenTheUserIsAlone() throws Exception {
     stubStoredEventWith(attendee(USER_IDENTITY_ID));
 
-    tool.updateAgendaEvent(EVENT_ID, null, null, "Another room", null, null, null, null, null, null, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, "Another room", null, null, null, null, null, null, null, null);
 
     verify(agendaEventService).updateEventFields(eq(EVENT_ID), any(), eq(false), eq(false), eq(USER_IDENTITY_ID));
   }
@@ -1056,11 +1056,11 @@ class AgendaEventMcpToolTest {
     stored.setStart(start);
     stored.setEnd(start.plusHours(1));
     stored.setTimeZoneId(ZoneOffset.UTC);
-    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 10, null, 3, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 10, null, 3, null, null);
     verifySeriesUpdateTells(true);
     Mockito.clearInvocations(agendaEventService);
     stored.setRecurrence(null);
-    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 1, null, 3, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 1, null, 3, null, null);
     verifySeriesUpdateTells(false);
   }
 
@@ -1071,7 +1071,7 @@ class AgendaEventMcpToolTest {
     stored.setStart(START);
     stored.setEnd(END);
     ZonedDateTime far = NEXT_START.plusYears(6);
-    tool.updateAgendaEvent(EVENT_ID, null, null, null, rfc(far), rfc(far.plusHours(1)), "weekly", 1, null, 5, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, rfc(far), rfc(far.plusHours(1)), "weekly", 1, null, 5, null, null);
     verifySeriesUpdateTells(true);
   }
 
@@ -1084,7 +1084,7 @@ class AgendaEventMcpToolTest {
     Event date = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
     date.setOccurrence(new EventOccurrence(NEXT_START, true, false));
     Mockito.clearInvocations(agendaEventService);
-    tool.updateAgendaEvent(EVENT_ID, "New title", null, null, null, null, "weekly", 1, null, null, null);
+    tool.updateAgendaEvent(EVENT_ID, "New title", null, null, null, null, "weekly", 1, null, null, null, null);
     verifySeriesUpdateTells(false);
   }
 
@@ -1099,11 +1099,11 @@ class AgendaEventMcpToolTest {
     String later = rfc(NEXT_START.plusHours(2));
     String laterEnd = rfc(NEXT_END.plusHours(2));
     assertThrows(IllegalArgumentException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, later, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, later, null, null, null, null, null, null, null));
     assertThrows(IllegalArgumentException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, null, laterEnd, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, null, laterEnd, null, null, null, null, null, null));
     assertThrows(IllegalArgumentException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, later, laterEnd, "weekly", 1, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, later, laterEnd, "weekly", 1, null, null, null, null));
     verify(agendaEventService, never()).updateEventFields(anyLong(), any(), anyBoolean(), anyBoolean(), anyLong());
     verify(agendaEventService, never()).updateEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), anyLong());
 
@@ -1125,7 +1125,7 @@ class AgendaEventMcpToolTest {
     Mockito.clearInvocations(agendaEventService);
 
     String sameDay = rfc(day.withZoneSameLocal(ZoneOffset.ofHours(1)));
-    tool.updateAgendaEvent(EVENT_ID, null, null, null, sameDay, sameDay, "weekly", 1, null, null, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, sameDay, sameDay, "weekly", 1, null, null, null, null);
 
     verifySeriesUpdateTells(false);
     assertEquals(day, stored.getStart());
@@ -1137,14 +1137,14 @@ class AgendaEventMcpToolTest {
       String start = rfc(day.withZoneSameInstant(ZoneOffset.ofHours(offset)));
       String end = rfc(day.plusDays(1).minusSeconds(1).withZoneSameInstant(ZoneOffset.ofHours(offset)));
       Mockito.clearInvocations(agendaEventService);
-      tool.updateAgendaEvent(EVENT_ID, null, null, null, start, end, "weekly", 1, null, null, null);
+      tool.updateAgendaEvent(EVENT_ID, null, null, null, start, end, "weekly", 1, null, null, null, null);
       verifySeriesUpdateTells(false);
       assertEquals(day, stored.getStart());
       assertEquals(day.plusDays(1).minusSeconds(1), stored.getEnd());
 
       stored.setRecurrence(null);
       Mockito.clearInvocations(agendaEventService);
-      tool.updateAgendaEvent(EVENT_ID, null, null, null, start, end, null, null, null, null, null);
+      tool.updateAgendaEvent(EVENT_ID, null, null, null, start, end, null, null, null, null, null, null);
       verify(agendaEventService).updateEventFields(eq(EVENT_ID),
                                                    argThat(f -> f.get("start").get(0).startsWith(day.toLocalDate().toString())
                                                                 && f.get("end").get(0).startsWith(day.toLocalDate().toString())),
@@ -1188,7 +1188,7 @@ class AgendaEventMcpToolTest {
     stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
     Mockito.clearInvocations(agendaEventService);
 
-    tool.updateAgendaEvent(EVENT_ID, summary, null, location, start, end, null, null, null, null, null);
+    tool.updateAgendaEvent(EVENT_ID, summary, null, location, start, end, null, null, null, null, null, null);
 
     verify(agendaEventService, times(1)).updateEventFields(eq(EVENT_ID), any(), eq(false), eq(told), eq(USER_IDENTITY_ID));
   }
@@ -1218,7 +1218,7 @@ class AgendaEventMcpToolTest {
    */
   private void updateAndVerifyTold(boolean told, String location, String start, String end, boolean everyDate) throws Exception {
     Mockito.clearInvocations(agendaEventService);
-    tool.updateAgendaEvent(EVENT_ID, null, null, location, start, end, null, null, null, null, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, location, start, end, null, null, null, null, null, null);
     verify(agendaEventService, times(1)).updateEventFields(eq(EVENT_ID), any(), eq(everyDate), eq(told), eq(USER_IDENTITY_ID));
   }
 
@@ -1249,7 +1249,7 @@ class AgendaEventMcpToolTest {
   private void assertRepetitionTells(boolean told, Event stored, String location, ZonedDateTime until, Integer count) throws Exception {
     EventRecurrence recurrence = stored.getRecurrence();
     Mockito.clearInvocations(agendaEventService);
-    tool.updateAgendaEvent(EVENT_ID, null, null, location, null, null, "weekly", 1, until == null ? null : rfc(until), count, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, location, null, null, "weekly", 1, until == null ? null : rfc(until), count, null, null);
     verifySeriesUpdateTells(told);
     stored.setRecurrence(recurrence);
     stored.setLocation("Room");
@@ -1284,7 +1284,7 @@ class AgendaEventMcpToolTest {
 
   private void updateRepetition(String frequency, int interval) throws Exception {
     Mockito.clearInvocations(agendaEventService);
-    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, frequency, interval, null, null, null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, frequency, interval, null, null, null, null);
   }
 
   private void verifySeriesUpdateTells(boolean told) throws Exception {
@@ -1296,7 +1296,7 @@ class AgendaEventMcpToolTest {
     when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(null);
     assertThrows(ObjectNotFoundException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, "x", null, null, null, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, "x", null, null, null, null, null, null, null, null, null, null));
   }
 
   @Test
@@ -1318,7 +1318,7 @@ class AgendaEventMcpToolTest {
                                                     null,
                                                     "2026-09-01T00:00:00Z",
                                                     null,
-                                                    null);
+                                                    null, null);
 
     assertNotNull(model);
     verify(agendaEventService,
@@ -1648,12 +1648,12 @@ class AgendaEventMcpToolTest {
     when(agendaEventService.getEventById(EVENT_ID)).thenReturn(event);
 
     scopeSpaceId = 12L;
-    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false).getConflicts());
+    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false, null).getConflicts());
     scopeSpaceId = null;
     scopeUnreadable = true;
-    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false).getConflicts());
+    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false, null).getConflicts());
     scopeUnreadable = false;
-    assertNotNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false).getConflicts());
+    assertNotNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false, null).getConflicts());
   }
 
   /**

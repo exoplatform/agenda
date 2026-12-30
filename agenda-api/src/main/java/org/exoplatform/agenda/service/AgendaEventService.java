@@ -147,6 +147,27 @@ public interface AgendaEventService {
   List<Event> getExceptionalOccurrenceEvents(long eventId, ZoneId timeZone, long userIdentityId) throws IllegalAccessException;
 
   /**
+   * Retrieves the stored dates of a series that a change of its dates or of its
+   * repetition would delete, although they were changed or answered on their
+   * own. Nothing is saved.
+   *
+   * @param seriesId technical identifier of the recurrent event
+   * @param start new start of the series, null to keep it
+   * @param end new end of the series, null to keep it
+   * @param recurrence new repetition, null to keep it
+   * @param userIdentityId technical identifier of the user asking
+   * @return the exceptional occurrences that would be lost, cancelled ones left
+   *         out; empty when the event isn't a series
+   * @throws IllegalAccessException when the user can't update the series
+   * @throws ObjectNotFoundException when the series isn't found
+   */
+  List<Event> getOccurrencesLostByChange(long seriesId,
+                                         ZonedDateTime start,
+                                         ZonedDateTime end,
+                                         EventRecurrence recurrence,
+                                         long userIdentityId) throws IllegalAccessException, ObjectNotFoundException;
+
+  /**
    * Moves the exceptional occurrences of a recurring event dated from a given
    * day on under another recurring event: the second half of a "this and
    * upcoming" split, whose continuing series is created first so that the

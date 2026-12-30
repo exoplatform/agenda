@@ -222,12 +222,12 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     restartTransaction();
     clearInvocations(attendeeService);
 
-    tool.updateAgendaEvent(eventId, "New title", null, null, null, null, null, null, null, null, null);
+    tool.updateAgendaEvent(eventId, "New title", null, null, null, null, null, null, null, null, null, null);
     restartTransaction();
     assertEquals(EventAttendeeResponse.ACCEPTED, agendaEventAttendeeService.getEventResponse(eventId, null, invitedId));
     verify(attendeeService, never()).sendInvitations(any(), any(), any());
 
-    tool.updateAgendaEvent(eventId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null);
+    tool.updateAgendaEvent(eventId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null, null);
     restartTransaction();
     assertEquals(EventAttendeeResponse.NEEDS_ACTION, agendaEventAttendeeService.getEventResponse(eventId, null, invitedId));
     verify(attendeeService, times(1)).sendInvitations(any(),
@@ -252,7 +252,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(1));
     restartTransaction();
 
-    tool.updateAgendaEvent(seriesId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null);
+    tool.updateAgendaEvent(seriesId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null, null);
     restartTransaction();
 
     Event date = agendaEventService.getEventOccurrence(seriesId, start.plusDays(1).plusHours(2), ZoneOffset.UTC, userId);
@@ -285,7 +285,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     restartTransaction();
     assertEquals(EventAttendeeResponse.ACCEPTED, agendaEventAttendeeService.getEventResponse(answeredId, null, invitedId));
 
-    tool.updateAgendaEvent(seriesId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null);
+    tool.updateAgendaEvent(seriesId, null, null, null, format(start.plusHours(2)), format(start.plusHours(3)), null, null, null, null, null, null);
     restartTransaction();
 
     Event answered = agendaEventService.getEventById(answeredId, ZoneOffset.UTC, userId);
@@ -299,8 +299,8 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
-   * A series moved to another day no longer has the dates it stored, and loses
-   * them, as on the page: the tool's description says so.
+   * A series moved to another day no longer has the dates it stored: the change
+   * is refused, and loses them once the call says the user accepts it.
    *
    * @throws Exception when the series can't be created or updated
    */
@@ -312,8 +312,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
   /**
    * A series given a later first date loses the dates before it, on the same
-   * day of the week too: the tool's description says that a series' start is its
-   * first date.
+   * day of the week too, only once the call says the user accepts it.
    *
    * @throws Exception when the series can't be created or updated
    */
@@ -342,11 +341,52 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     restartTransaction();
     assertNotNull(agendaEventService.getEventById(changedId));
 
-    tool.updateAgendaEvent(seriesId, null, null, null, format(newStart), format(newStart.plusHours(1)), null, null, null, null, null);
+    // A date nobody touched and one cancelled are no loss
+    long untouchedId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(21)).getId();
+    long cancelledId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(28)).getId();
+    agendaEventService.updateEventFields(cancelledId, Map.of("status", List.of("CANCELLED")), false, false, userId);
+    restartTransaction();
+    IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                                                    () -> move(seriesId, newStart, null));
+    assertTrue(refused.getMessage(),
+               refused.getMessage().contains("delete 2 date(s)")
+                   && refused.getMessage().contains(start.plusDays(7).toLocalDate() + ", " + start.plusDays(14).toLocalDate()));
+    assertThrows(IllegalArgumentException.class, () -> move(seriesId, newStart, false));
+    restartTransaction();
+    assertEquals(start.toInstant(), agendaEventService.getEventById(seriesId).getStart().toInstant());
+    assertNotNull(agendaEventService.getEventById(answeredId));
+    assertNotNull(agendaEventService.getEventById(untouchedId));
+    // The same day at another hour loses nothing, and asks nothing
+    move(seriesId, start.plusHours(1), null);
+    restartTransaction();
+    assertNotNull(agendaEventService.getEventById(answeredId));
+
+    move(seriesId, newStart, true);
     restartTransaction();
 
     assertNull(agendaEventService.getEventById(answeredId));
     assertNull(agendaEventService.getEventById(changedId));
+  }
+
+  /**
+   * @param seriesId a series
+   * @param newStart the first date given to it, for one hour
+   * @param acceptLostDates whether the call says the user accepts to lose dates
+   * @throws Exception when the series can't be updated
+   */
+  private void move(long seriesId, ZonedDateTime newStart, Boolean acceptLostDates) throws Exception {
+    tool.updateAgendaEvent(seriesId,
+                           null,
+                           null,
+                           null,
+                           format(newStart),
+                           format(newStart.plusHours(1)),
+                           null,
+                           null,
+                           null,
+                           null,
+                           null,
+                           acceptLostDates);
   }
 
   /**
@@ -419,7 +459,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                                                              remoteProvider.getName()),
                                              organiserId);
 
-    assertNotNull(tool.updateAgendaEvent(eventId, null, null, null, null, null, "WEEKLY", 1, null, 3, false));
+    assertNotNull(tool.updateAgendaEvent(eventId, null, null, null, null, null, "WEEKLY", 1, null, 3, false, null));
 
     Event updated = agendaEventService.getEventById(eventId);
     assertNotNull(updated.getRecurrence());

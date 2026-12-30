@@ -190,9 +190,9 @@ class AgendaToolDefinitionSpaceScopeTest {
     assertEquals(List.of("attendee_usernames"), allowed(shipped.get("invite_users_to_agenda_event")));
     assertEquals(List.of("space_id"), allowed(shipped.get("invite_space_to_agenda_event")));
     assertEquals(List.of(), allowed(shipped.get("confirm_date_poll")));
-    for (String name : List.of("create_agenda_event", "update_agenda_event")) {
-      assertEquals(List.of("fail_on_conflict"), shipped.get(name).getSpaceScope().getFalseOnlyArgs(), name);
-    }
+    assertEquals(List.of("fail_on_conflict"), shipped.get("create_agenda_event").getSpaceScope().getFalseOnlyArgs());
+    assertEquals(List.of("fail_on_conflict", "accept_lost_dates"),
+                 shipped.get("update_agenda_event").getSpaceScope().getFalseOnlyArgs());
     for (SimpleToolDefinition tool : shipped.values()) {
       SpaceScopeDeclaration scope = tool.getSpaceScope();
       if (scope != null) {
