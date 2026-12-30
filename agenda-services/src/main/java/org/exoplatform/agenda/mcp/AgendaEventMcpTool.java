@@ -832,7 +832,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                     () -> agendaEventService.getExceptionalOccurrenceEvents(eventId,
                                                                                                             TIMEZONE,
                                                                                                             userIdentityId));
-    if (recurrence != null) {
+    // A start given alone moves the day the stored repetition names with it
+    EventRecurrence newRecurrence = recurrence == null ? Utils.getRecurrenceMovedTo(existingEvent, startDate) : recurrence;
+    if (newRecurrence != null) {
       // Recurrence changes require a full-event update (updateEventFields doesn't support recurrence)
       if (summary != null) {
         existingEvent.setSummary(summary);
@@ -845,7 +847,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       }
       existingEvent.setStart(startDate);
       existingEvent.setEnd(endDate);
-      existingEvent.setRecurrence(recurrence);
+      existingEvent.setRecurrence(newRecurrence);
       // A full update saves what it is given, and a null list, or a null
       // remote copy, means none: the stored participants, conferences, the
       // caller's reminders and the caller's link to the event's copy in a

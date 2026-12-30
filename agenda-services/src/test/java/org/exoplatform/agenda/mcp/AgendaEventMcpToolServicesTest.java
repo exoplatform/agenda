@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.After;
 import org.junit.Before;
@@ -323,15 +324,142 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
+   * The agenda page stores the day of the week of a weekly series: moved to
+   * another day, its later dates move too, and the change is refused as long as
+   * it would lose dates the user didn't accept to lose (EXO-98649).
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aWeeklySeriesOfThePageMovesToAnotherDayWithItsLaterDates() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime newStart = start.plusDays(1);
+    long seriesId = assertSeriesLosesItsStoredDates(start, newStart, List.of(weekday(start)));
+
+    assertEquals(List.of(weekday(newStart)), agendaEventService.getEventById(seriesId).getRecurrence().getByDay());
+    assertDates(seriesId, newStart, newStart.plusDays(7), newStart.plusDays(14));
+  }
+
+  /**
+   * The agenda page stores the day of a monthly series: it moves too.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aMonthlySeriesOfThePageMovesToAnotherDayWithItsLaterDates() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusMonths(1).withDayOfMonth(11).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.MONTHLY);
+    series.getRecurrence().setByMonthDay(List.of("11"));
+    series.getRecurrence().setUntil(start.plusMonths(6).toLocalDate());
+    long seriesId = createEvent(series, Long.parseLong(testuser1Identity.getId()), testuser1Identity, testuser2Identity).getId();
+    restartTransaction();
+
+    move(seriesId, start.plusDays(1), null);
+    restartTransaction();
+
+    assertEquals(List.of("12"), agendaEventService.getEventById(seriesId).getRecurrence().getByMonthDay());
+    assertDates(seriesId, start.plusDays(1), start.plusDays(1).plusMonths(1), start.plusDays(1).plusMonths(2));
+  }
+
+  /**
+   * The agenda page stores the day and the month of a yearly series: both move.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aYearlySeriesOfThePageMovesToAnotherMonthWithItsLaterDates() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusYears(1).withMonth(3).withDayOfMonth(31).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime newStart = start.plusDays(1);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.YEARLY);
+    series.getRecurrence().setByMonthDay(List.of("31"));
+    series.getRecurrence().setByMonth(List.of("3"));
+    series.getRecurrence().setUntil(start.plusYears(4).toLocalDate());
+    long seriesId = createEvent(series, Long.parseLong(testuser1Identity.getId()), testuser1Identity, testuser2Identity).getId();
+    restartTransaction();
+
+    move(seriesId, newStart, null);
+    restartTransaction();
+
+    assertEquals(List.of("1"), agendaEventService.getEventById(seriesId).getRecurrence().getByMonthDay());
+    assertEquals(List.of("4"), agendaEventService.getEventById(seriesId).getRecurrence().getByMonth());
+    assertDates(seriesId, newStart, newStart.plusYears(1), newStart.plusYears(2));
+  }
+
+  /**
+   * On a series with two days a week, the first date's day moves and the other
+   * stays; moved to that other day, both stay.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aSeriesWithTwoDaysAWeekMovesTheFirstOnly() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(3).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime other = start.plusDays(2);
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(ZoneOffset.UTC);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    series.getRecurrence().setByDay(List.of(weekday(start), weekday(other)));
+    series.getRecurrence().setUntil(start.plusDays(70).toLocalDate());
+    long seriesId = createEvent(series, Long.parseLong(testuser1Identity.getId()), testuser1Identity, testuser2Identity).getId();
+    restartTransaction();
+
+    move(seriesId, start.plusDays(1), null);
+    restartTransaction();
+    List<String> days = List.of(weekday(start.plusDays(1)), weekday(other));
+    assertEquals(days, agendaEventService.getEventById(seriesId).getRecurrence().getByDay());
+
+    move(seriesId, other, null);
+    restartTransaction();
+    assertEquals(days, agendaEventService.getEventById(seriesId).getRecurrence().getByDay());
+  }
+
+  /**
+   * @param date a date
+   * @return its day of the week as a repetition names it
+   */
+  private static String weekday(ZonedDateTime date) {
+    return date.getDayOfWeek().name().substring(0, 2);
+  }
+
+  /**
+   * @param seriesId a series
+   * @param dates its first dates, in order
+   */
+  private void assertDates(long seriesId, ZonedDateTime... dates) {
+    Event series = agendaEventService.getEventById(seriesId);
+    assertEquals(Stream.of(dates).map(ZonedDateTime::toInstant).toList(),
+                 Utils.getOccurrences(series, dates[0].toLocalDate(), null, dates.length)
+                      .stream()
+                      .map(date -> date.getStart().toInstant())
+                      .toList());
+  }
+
+  /**
    * @param start the first date of a weekly series
    * @param newStart the first date given to it
    * @throws Exception when the series can't be created or updated
    */
   private void assertSeriesLosesItsStoredDates(ZonedDateTime start, ZonedDateTime newStart) throws Exception {
+    assertSeriesLosesItsStoredDates(start, newStart, null);
+  }
+
+  /**
+   * @param start the first date of a weekly series
+   * @param newStart the first date given to it
+   * @param days the days of the week it stores, null when it stores none
+   * @return the series, moved
+   * @throws Exception when the series can't be created or updated
+   */
+  private long assertSeriesLosesItsStoredDates(ZonedDateTime start, ZonedDateTime newStart, List<String> days) throws Exception {
     long userId = Long.parseLong(testuser1Identity.getId());
     Event series = newEventInstance(start, start.plusHours(1), false);
     series.setTimeZoneId(ZoneOffset.UTC);
     series.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    series.getRecurrence().setByDay(days);
     series.getRecurrence().setUntil(start.plusDays(70).toLocalDate());
     long seriesId = createEvent(series, userId, testuser1Identity, testuser2Identity).getId();
     long answeredId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(7)).getId();
@@ -366,6 +494,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
     assertNull(agendaEventService.getEventById(answeredId));
     assertNull(agendaEventService.getEventById(changedId));
+    return seriesId;
   }
 
   /**

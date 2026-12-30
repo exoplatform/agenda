@@ -301,7 +301,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     Event changed = series.clone();
     changed.setStart(start == null ? series.getStart() : start);
     changed.setEnd(end == null ? series.getEnd() : end);
-    changed.setRecurrence(recurrence == null ? series.getRecurrence() : recurrence);
+    // A start given alone moves the day the rule names, as the save does
+    changed.setRecurrence(ObjectUtils.firstNonNull(recurrence, Utils.getRecurrenceMovedTo(series, start), series.getRecurrence()));
     if (!datesOrRuleChanged(series, changed)) {
       return Collections.emptyList();
     }
@@ -2017,14 +2018,14 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     }
     if (edits.getRecurrence() == null) {
       // The series' own rule follows a first date moved to another day, in
-      // the shapes movePatternDay moves: the day of the split date moves,
+      // the shapes Utils#movePatternDay moves: the day of the split date moves,
       // among the others the rule names
-      movePatternDay(recurrence, Utils.getSeriesDate(series, splitFrom), firstDayOf(edited), true);
+      Utils.movePatternDay(recurrence, Utils.getSeriesDate(series, splitFrom), firstDayOf(edited), true);
     } else if (writtenInReadZone) {
       // A rule the event form derives from the date names its day as the
       // date falls in the zone it was read in, which the series' zone may
       // date otherwise; a list of weekdays names the event's own
-      movePatternDay(recurrence, dayIn(edited, readZone), firstDayOf(edited), false);
+      Utils.movePatternDay(recurrence, dayIn(edited, readZone), firstDayOf(edited), false);
     }
     int seriesCount = series.getRecurrence().getCount();
     if (seriesCount > 0 && recurrence.getCount() == seriesCount) {
@@ -2046,65 +2047,6 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     continuation.setUpdated(null);
     continuation.setModifierId(0);
     return continuation;
-  }
-
-  /**
-   * Moves a day a rule names from the day its first date falls on to
-   * another: a weekday of a weekly rule or, in a rule naming no weekday and
-   * counting its days from the first of the month, a day of the month a
-   * monthly rule names or the one day of a yearly rule; any other rule is
-   * left as it is. In the series' own rule the first date stands for the
-   * day of the split date, which moves among the others the rule names. In a
-   * rule the change gives, only a rule naming that single day moves: which
-   * of several days it stands for is not the server's to guess, and a list
-   * as it is stored names them in the series' zone already. A rule with an
-   * interval of 2 or more counts it from the period of its frequency the
-   * first date falls in, such as its week or its month.
-   *
-   * @param from the day the first date falls on, as the rule names it
-   * @param to the day the rule must name instead
-   * @param amongOthers whether the day moves among others the rule names
-   */
-  private static void movePatternDay(EventRecurrence recurrence, LocalDate from, LocalDate to, boolean amongOthers) {
-    if (from.equals(to)) {
-      return;
-    }
-    if (recurrence.getFrequency() == EventRecurrenceFrequency.WEEKLY) {
-      recurrence.setByDay(moveDay(recurrence.getByDay(),
-                                  weekdayOf(from.getDayOfWeek()),
-                                  weekdayOf(to.getDayOfWeek()),
-                                  amongOthers));
-    } else if (recurrence.getFrequency() == EventRecurrenceFrequency.MONTHLY
-        && CollectionUtils.isEmpty(recurrence.getByDay())) {
-      recurrence.setByMonthDay(moveDay(recurrence.getByMonthDay(),
-                                       String.valueOf(from.getDayOfMonth()),
-                                       String.valueOf(to.getDayOfMonth()),
-                                       amongOthers));
-    } else if (recurrence.getFrequency() == EventRecurrenceFrequency.YEARLY && CollectionUtils.isEmpty(recurrence.getByDay())
-        && List.of(String.valueOf(from.getDayOfMonth())).equals(recurrence.getByMonthDay())) {
-      recurrence.setByMonthDay(new ArrayList<>(List.of(String.valueOf(to.getDayOfMonth()))));
-      if (List.of(String.valueOf(from.getMonthValue())).equals(recurrence.getByMonth())) {
-        recurrence.setByMonth(new ArrayList<>(List.of(String.valueOf(to.getMonthValue()))));
-      }
-    }
-  }
-
-  /**
-   * @return the days with the one moved, in their order; the days as they
-   *         are when they do not name it, or when it may not move among
-   *         others they name
-   */
-  private static List<String> moveDay(List<String> days, String from, String to, boolean amongOthers) {
-    if (days == null || !days.contains(from) || (!amongOthers && days.size() > 1)) {
-      return days;
-    }
-    Set<String> moved = new LinkedHashSet<>();
-    days.forEach(day -> moved.add(day.equals(from) ? to : day));
-    return new ArrayList<>(moved);
-  }
-
-  private static String weekdayOf(DayOfWeek day) {
-    return day.name().substring(0, 2);
   }
 
   /**
