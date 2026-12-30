@@ -26,8 +26,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -106,6 +108,39 @@ class AgendaDatePollMovePrecheckTest {
     assertDoesNotThrow(() -> check(12L, "2027-03-02T09:00:00Z", null));
   }
 
+  /** Each lost date is named by its day in the series' zone, not in UTC, and none is left out. */
+  @Test
+  void everyLostDateIsNamedByItsDayInTheSeriesZone() throws Exception {
+    event.setStatus(EventStatus.CONFIRMED);
+    event.setRecurrence(new EventRecurrence());
+    // Friday evening in UTC is Saturday morning in Tokyo
+    assertTrue(refusal("Asia/Tokyo", ZonedDateTime.of(2027, 1, 8, 23, 0, 0, 0, ZoneOffset.UTC), 1).contains(": 2027-01-09. "));
+    // Saturday in UTC is still Friday in Los Angeles
+    assertTrue(refusal("America/Los_Angeles", ZonedDateTime.of(2027, 1, 9, 1, 0, 0, 0, ZoneOffset.UTC), 1).contains(": 2027-01-08. "));
+    String many = refusal("Europe/Paris", ZonedDateTime.of(2027, 1, 1, 8, 0, 0, 0, ZoneOffset.UTC), 12);
+    assertTrue(many.contains("12 date(s)") && many.contains(", 2027-01-12. "), many);
+    event.setAllDay(true);
+    assertTrue(refusal("Asia/Tokyo", ZonedDateTime.of(2027, 1, 9, 0, 0, 0, 0, ZoneOffset.UTC), 1).contains(": 2027-01-09. "));
+  }
+
+  /**
+   * @param zone the series' time zone
+   * @param first the first date the change would lose
+   * @param count how many dates it would lose, one a day
+   * @return the text of the refusal
+   */
+  private String refusal(String zone, ZonedDateTime first, int count) throws Exception {
+    event.setTimeZoneId(ZoneId.of(zone));
+    List<Event> lost = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      Event date = new Event();
+      date.setOccurrence(new EventOccurrence(first.plusDays(i), true, false));
+      lost.add(date);
+    }
+    when(agendaEventService.getOccurrencesLostByChange(eq(12L), any(), any(), any(), eq(7L))).thenReturn(lost);
+    return assertThrows(IllegalArgumentException.class, () -> check(12L, "2027-03-02T09:00:00Z", null)).getMessage();
+  }
+
   @Test
   void aSeriesLosesNoDateUnlessTheUserAcceptsIt() throws Exception {
     event.setStatus(EventStatus.CONFIRMED);
@@ -133,6 +168,9 @@ class AgendaDatePollMovePrecheckTest {
     assertTrue(evaluator.supports("update_agenda_event"));
     assertFalse(evaluator.supports("create_agenda_event"));
     assertTrue(evaluator.allowsStandingApproval("update_agenda_event", Map.of("eventId", 12)));
+    // An ordinary change, and the empty call the assistant asks about to know whether the tool is limited to a space
+    assertTrue(evaluator.allowsStandingApproval("update_agenda_event", Map.of("eventId", 12, "location", "Room 2")));
+    assertTrue(evaluator.allowsStandingApproval("update_agenda_event", Map.of()));
     assertTrue(evaluator.allowsStandingApproval("update_agenda_event", Map.of("acceptLostDates", false)));
     assertFalse(evaluator.allowsStandingApproval("update_agenda_event", Map.of("acceptLostDates", true)));
     assertFalse(evaluator.allowsStandingApproval("update_agenda_event", Map.of("acceptLostDates", "yes")));

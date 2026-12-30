@@ -185,9 +185,6 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private static final String                MSG_DATES_LOST                       =
                                                                 "Event with id %s: this change would delete %s date(s) of the series that were changed or answered on their own: %s. Nothing was changed. Tell the user which dates would be lost and wait for their answer; call again with accept_lost_dates true only if they accept";
 
-  /** The most dates {@link #MSG_DATES_LOST} names. */
-  private static final int                   MAX_LOST_DATES_NAMED                 = 10;
-
   private static final ZoneOffset            TIMEZONE                             = ZoneOffset.UTC;
 
   private static final int                   MAX_LIMIT                            = 100;
@@ -548,7 +545,8 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    * @param end new end, null when not given
    * @param recurrence new repetition, null when not given
    * @param userIdentityId the user the call runs as
-   * @return those dates, in order; empty when the event isn't a series or when
+   * @return those dates, in order, each the day it has in the series' own time
+   *         zone; empty when the event isn't a series or when
    *         neither its dates nor its repetition are given
    * @throws IllegalAccessException when the user can't update the series
    * @throws ObjectNotFoundException when the series isn't found
@@ -568,7 +566,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                          recurrence,
                                                          userIdentityId)
                              .stream()
-                             .map(date -> date.getOccurrence().getId().toLocalDate())
+                             .map(date -> Utils.getSeriesDate(stored, date.getOccurrence().getId()))
                              .sorted()
                              .toList();
   }
@@ -583,10 +581,9 @@ public class AgendaEventMcpTool implements McpToolPlugin {
    */
   static void checkNoDateLost(long eventId, List<LocalDate> lostDates) {
     if (!lostDates.isEmpty()) {
-      String named = lostDates.stream().limit(MAX_LOST_DATES_NAMED).map(LocalDate::toString).collect(Collectors.joining(", "));
-      throw new IllegalArgumentException(MSG_DATES_LOST.formatted(eventId,
-                                                                  lostDates.size(),
-                                                                  lostDates.size() > MAX_LOST_DATES_NAMED ? named + "…" : named));
+      // every one of them: the user accepts to lose only dates they were told
+      String named = lostDates.stream().map(LocalDate::toString).collect(Collectors.joining(", "));
+      throw new IllegalArgumentException(MSG_DATES_LOST.formatted(eventId, lostDates.size(), named));
     }
   }
 
