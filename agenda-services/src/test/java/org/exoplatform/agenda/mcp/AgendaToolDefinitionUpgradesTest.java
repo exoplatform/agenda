@@ -114,7 +114,8 @@ class AgendaToolDefinitionUpgradesTest {
                         "d9900e99254793c0bee58f452f1d5fcf27c44f4cf2e12ccaea0ebace92edec98")),
       Map.entry("get_schedule_conflicts",
                 List.of(
-                        "71239d23ba473a523e558c0b9fc961a06c91e0ec8530aa963d414a44596e0b3c")));
+                        "71239d23ba473a523e558c0b9fc961a06c91e0ec8530aa963d414a44596e0b3c",
+                        "182739764945423b4fe5b62af0d127c1b482b575fd2ca89bd9ca2a3dad0a8a31")));
 
   /**
    * The definition of each changed tool on feature/rtd at 5ef3fd059, the one

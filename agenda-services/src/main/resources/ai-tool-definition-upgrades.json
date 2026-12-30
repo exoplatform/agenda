@@ -94,7 +94,8 @@
     {
       "name": "get_schedule_conflicts",
       "replaced_definitions": [
-        "71239d23ba473a523e558c0b9fc961a06c91e0ec8530aa963d414a44596e0b3c"
+        "71239d23ba473a523e558c0b9fc961a06c91e0ec8530aa963d414a44596e0b3c",
+        "182739764945423b4fe5b62af0d127c1b482b575fd2ca89bd9ca2a3dad0a8a31"
       ]
     }
   ]
