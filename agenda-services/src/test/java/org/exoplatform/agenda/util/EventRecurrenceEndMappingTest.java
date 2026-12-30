@@ -152,7 +152,7 @@ class EventRecurrenceEndMappingTest {
   @CsvSource({ "SECONDLY,3600,2026-10-01T15:00", "MINUTELY,90,2026-10-01T17:00", "HOURLY,1,2026-10-01T15:00",
       "HOURLY,6,2026-10-02T11:00", "DAILY,1,2026-10-05T11:00", "WEEKLY,2,2026-11-26T11:00" })
   void aSeriesRepeatedANumberOfTimesEndsWithItsLastDate(EventRecurrenceFrequency frequency, int interval, LocalDateTime lastEnd) {
-    Event series = series(ZoneOffset.UTC);
+    Event series = series(ZoneId.of("UTC"));
     series.getRecurrence().setFrequency(frequency);
     series.getRecurrence().setInterval(interval);
     series.getRecurrence().setUntil(null);
