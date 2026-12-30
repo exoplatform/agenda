@@ -231,6 +231,8 @@ public class AgendaEventMcpTool implements McpToolPlugin {
 
   private final UserPortalConfigService      portalConfigService;
 
+  private final AgendaMeetingZone            meetingZone;
+
   @Autowired
   public AgendaEventMcpTool(AgendaCalendarService agendaCalendarService, // NOSONAR
                             AgendaEventService agendaEventService,
@@ -248,7 +250,8 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                             TranslationService translationService,
                             IdentityManager identityManager,
                             SpaceService spaceService,
-                            UserACL userAcl) {
+                            UserACL userAcl,
+                            AgendaMeetingZone meetingZone) {
     this.agendaEventService = agendaEventService;
     this.agendaAvailabilityService = agendaAvailabilityService;
     this.agendaScheduleConflictService = agendaScheduleConflictService;
@@ -266,6 +269,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     this.identityManager = identityManager;
     this.spaceService = spaceService;
     this.userAcl = userAcl;
+    this.meetingZone = meetingZone;
   }
 
   /**
@@ -383,6 +387,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
     } else {
       calendarId = agendaCalendarService.getOrCreateCalendarByOwnerId(userIdentityId).getId();
     }
+    EventRecurrence recurrence = buildRecurrence(recurrenceFrequency, recurrenceInterval, recurrenceUntil, recurrenceCount);
+    if (recurrence != null) {
+      meetingZone.checkZoneForSeries(getCurrentUserName());
+    }
     ZonedDateTime startDate = toZonedDateTime(start);
     ZonedDateTime endDate = toZonedDateTime(end);
     List<EventAttendee> attendees = toEventAttendees(attendeeUsernames, true);
@@ -405,14 +413,14 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                             description,
                             location,
                             null,
-                            TIMEZONE,
+                            meetingZone.getZoneToStore(getCurrentUserName()),
                             startDate,
                             endDate,
                             false,
                             EventAvailability.DEFAULT,
                             EventVisibility.DEFAULT,
                             EventStatus.CONFIRMED,
-                            buildRecurrence(recurrenceFrequency, recurrenceInterval, recurrenceUntil, recurrenceCount),
+                            recurrence,
                             null,
                             new EventPermission(true, true, true),
                             true,
@@ -870,6 +878,10 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                  recurrenceInterval,
                                                  recurrenceUntil,
                                                  recurrenceCount);
+    boolean madeRepeated = AgendaMeetingZone.isMadeRepeated(existingEvent, recurrence);
+    if (madeRepeated) {
+      meetingZone.checkZoneForSeries(getCurrentUserName());
+    }
     if (!Boolean.TRUE.equals(acceptLostDates)) {
       checkNoDateLost(eventId, findLostDates(agendaEventService, existingEvent, start, end, recurrence, userIdentityId));
     }
@@ -910,6 +922,11 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       existingEvent.setStart(startDate);
       existingEvent.setEnd(endDate);
       existingEvent.setRecurrence(newRecurrence);
+      if (madeRepeated) {
+        // As when the page makes it repeated: in UTC its hour would change with
+        // the clocks of the person asking
+        existingEvent.setTimeZoneId(meetingZone.getZoneToStore(getCurrentUserName()));
+      }
       // A full update saves what it is given, and a null list, or a null
       // remote copy, means none: the stored participants, conferences, the
       // caller's reminders and the caller's link to the event's copy in a
@@ -1032,7 +1049,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                             description,
                             null,
                             null,
-                            TIMEZONE,
+                            meetingZone.getZoneToStore(getCurrentUserName()),
                             overallStart,
                             overallEnd,
                             false,

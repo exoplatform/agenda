@@ -103,6 +103,7 @@ import org.exoplatform.social.core.profileproperty.ProfilePropertyService;
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.mcp.server.util.McpToolUtils;
+import io.meeds.social.timezone.service.UserTimeZoneService;
 import io.meeds.social.translation.service.TranslationService;
 import io.meeds.mcp.server.model.ActingIdentity;
 
@@ -174,8 +175,11 @@ class AgendaEventMcpToolTest {
 
   private boolean                            scopeUnreadable;
 
+  private final UserTimeZoneService userTimeZoneService = Mockito.mock(UserTimeZoneService.class);
+
   @BeforeEach
   void setUp() throws Exception {
+    when(userTimeZoneService.getUserTimeZone(USERNAME)).thenReturn("UTC");
     agendaCalendarService = Mockito.mock(AgendaCalendarService.class);
     agendaEventService = Mockito.mock(AgendaEventService.class);
     agendaEventConferenceService = Mockito.mock(AgendaEventConferenceService.class);
@@ -230,7 +234,8 @@ class AgendaEventMcpToolTest {
                                   translationService,
                                   identityManager,
                                   spaceService,
-                                  userAcl) {
+                                  userAcl,
+                                  new AgendaMeetingZone(userTimeZoneService)) {
       @Override
       public String getCurrentUserName() {
         return USERNAME;
@@ -1680,7 +1685,8 @@ class AgendaEventMcpToolTest {
                                                          translationService,
                                                          identityManager,
                                                          spaceService,
-                                                         userAcl);
+                                                         userAcl,
+                                                         new AgendaMeetingZone(userTimeZoneService));
     ActingIdentity limited = Mockito.mock(ActingIdentity.class);
     when(limited.spaceScope()).thenReturn(7L);
     ActingIdentity unlimited = Mockito.mock(ActingIdentity.class);
