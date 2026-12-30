@@ -19,6 +19,7 @@ package org.exoplatform.agenda.mcp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -68,7 +69,8 @@ class AgendaToolDefinitionUpgradesTest {
                         "b2e8714336092892ffb49a110a1445911e941ad2569efd9834b610045ae3fada",
                         "bca7ccf4154f6a914889a36cd88277125b4f98efc45e3fc8d7e78e6670acb1db",
                         "c40f568f49faed91d44e4d0b1e0b7615b167ee0e6fa8a9e57e31070ce7072805",
-                        "d394288ed05842d5b23177fe3a6e2e63dd449a1605105983b95131e2e11012db")),
+                        "d394288ed05842d5b23177fe3a6e2e63dd449a1605105983b95131e2e11012db",
+                        "396e0accfe39cae061935e532164a364db172f6dca0cbe39aaafc92f12f38cee")),
       Map.entry("update_agenda_event",
                 List.of(
                         "3752071eb14116f72248914de09547ac131fa08a5161240be3847103e067910c",
@@ -201,6 +203,26 @@ class AgendaToolDefinitionUpgradesTest {
       }
     }
     assertEquals(15, checked);
+  }
+
+  /**
+   * EVA creates a meeting herself, without the Agenda agent's instructions:
+   * the tool asks for the hour of a repeating one to be given as the user's
+   * local time (EXO-98648).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRepeatingMeetingIsAnsweredInTheUsersLocalTime() throws Exception {
+    for (JsonNode tool : read("ai-tool-definitions.json").path("tools")) {
+      if ("create_agenda_event".equals(tool.path("name").asText())) {
+        String description = tool.path("description").asText();
+        assertTrue(description.contains("When you have created a repeating meeting, give its day and hour as the user's local time: "
+            + "\"every Monday at 10:00, your local time\", in French \"tous les lundis à 10 h (votre heure locale)\". Never name a city or a UTC offset there."), description);
+        return;
+      }
+    }
+    fail("create_agenda_event isn't defined");
   }
 
   /**
