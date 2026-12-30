@@ -368,7 +368,11 @@ class AgendaEventClashAlertServiceTest {
                          new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED),
                                                        attendee(9L, EventAttendeeResponse.ACCEPTED))));
 
-    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts(1).get(0));
+    List<Map<String, String>> broadcasts = broadcasts(2);
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "scope", "event:20", "keep", ""), broadcasts.get(0));
+    // then read again, the resolved ones included, to be deleted
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:20", "series", "20", "user", "mary", "settled", "true"),
+                 broadcasts.get(1));
   }
 
   /**
@@ -533,14 +537,28 @@ class AgendaEventClashAlertServiceTest {
     user(1L, "mary");
 
     assertEquals(0, service.eventChanged(5L, 2L, START.plusHours(5), START.plusHours(7)));
-    service.seriesChanged(5L, 6L, false);
+    service.seriesChanged(5L, 6L, false, false);
     service.attendeeAnswered(5L, 1L);
-    service.seriesChanged(20L, 0L, false);
-    service.seriesChanged(20L, 0L, true);
+    service.seriesChanged(20L, 0L, false, false);
+    service.seriesChanged(20L, 0L, true, false);
 
     List<Map<String, String>> broadcasts = broadcasts(3);
-    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "6"), broadcasts.get(0));
-    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "0", "user", "mary", "reopen", "true"),
+    assertEquals(Map.of("kind", "MEETING_CLASH", "recheck", "event:5", "series", "5", "following", "6", "shortened", "false"),
+                 broadcasts.get(0));
+    assertEquals(Map.of("kind",
+                        "MEETING_CLASH",
+                        "recheck",
+                        "event:5",
+                        "series",
+                        "5",
+                        "following",
+                        "0",
+                        "shortened",
+                        "false",
+                        "user",
+                        "mary",
+                        "reopen",
+                        "true"),
                  broadcasts.get(1));
     assertEquals("event:20", broadcasts.get(2).get("recheck"));
     verify(attendeeService, never()).getEventAttendees(anyLong());
@@ -631,9 +649,10 @@ class AgendaEventClashAlertServiceTest {
 
   /**
    * A clash with a date the user is asked to answer again stands; one with a
-   * date, or another meeting, they declined or left does not. Mutants:
-   * NEEDS_ACTION read as a decline; the other meeting's answer not read; a
-   * missing attendee read as present.
+   * date, or another meeting, they declined or left does not; the alert of one
+   * they left is deleted. Mutants: NEEDS_ACTION read as a decline; the other
+   * meeting's answer not read; a missing attendee read as present; a decline
+   * read as gone.
    *
    * @throws Exception never: the listener service declares it
    */
@@ -663,7 +682,9 @@ class AgendaEventClashAlertServiceTest {
 
     when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(2L, EventAttendeeResponse.ACCEPTED))));
     service.checkAlert(alert);
-    assertEquals(item, broadcasts(3).get(2).get("scope"));
+    List<Map<String, String>> left = broadcasts(4);
+    assertEquals(item, left.get(2).get("scope"));
+    assertEquals(Map.of("user", "mary", "kind", "MEETING_CLASH", "gone", item), left.get(3));
   }
 
   /**
@@ -680,9 +701,33 @@ class AgendaEventClashAlertServiceTest {
                          date(20L, START, START.plusHours(4), START.plusHours(5), "Weekly"),
                          new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
 
-    List<Map<String, String>> broadcasts = broadcasts(2);
+    List<Map<String, String>> broadcasts = broadcasts(3);
     assertEquals("event:5@" + START.toEpochSecond(), broadcasts.get(0).get("scope"));
     assertEquals("event:20", broadcasts.get(1).get("scope"));
+    assertEquals("event:5@" + START.toEpochSecond(), broadcasts.get(2).get("recheck"));
+    assertEquals("5", broadcasts.get(2).get("series"));
+  }
+
+  /**
+   * A date of a series deleted before it had a row is told with no people, once
+   * its row is stored cancelled: they are read from it. Mutant: nothing told without the people.
+   *
+   * @throws Exception never: the services declare it
+   */
+  @Test
+  void aDateStoredAlreadyCancelledIsReadFromItsRow() throws Exception {
+    Event date = date(20L, START, START, START.plusHours(2), "Weekly");
+    date.setStatus(EventStatus.CANCELLED);
+    when(eventService.getEventById(20L)).thenReturn(date);
+    when(attendeeService.getEventAttendees(20L)).thenReturn(new EventAttendeeList(List.of(attendee(1L, EventAttendeeResponse.ACCEPTED))));
+    user(1L, "mary");
+
+    service.eventDeleted(20L, null, null);
+
+    List<Map<String, String>> broadcasts = broadcasts(3);
+    assertDateRetired(broadcasts.subList(0, 2));
+    assertEquals("event:5@" + START.toEpochSecond(), broadcasts.get(2).get("recheck"));
+    assertEquals("true", broadcasts.get(2).get("settled"));
   }
 
   /**

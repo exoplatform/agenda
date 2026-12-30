@@ -22,6 +22,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.text.MessageFormat;
 import java.time.*;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.Date;
 import java.util.function.Function;
@@ -1053,7 +1054,36 @@ public class Utils {
     }
     if (!Objects.equals(newEvent.getRecurrence(), oldEvent.getRecurrence())) {
       eventModification.addModificationType(AgendaEventModificationType.RECURRENCE_UPDATED);
+      eventModification.setShortened(isShortened(newEvent, oldEvent));
     }
+  }
+
+  /**
+   * @param newEvent an event as saved
+   * @param oldEvent the event as it was
+   * @return true when both are series and the new one ends sooner: fewer times,
+   *         an earlier end, or an end where there was none. An end moved
+   *         earlier as many days as the start is no shortening
+   */
+  private static boolean isShortened(Event newEvent, Event oldEvent) {
+    EventRecurrence recurrence = newEvent.getRecurrence();
+    EventRecurrence former = oldEvent.getRecurrence();
+    if (recurrence == null || former == null) {
+      return false;
+    }
+    if (recurrence.getCount() > 0) {
+      return former.getCount() <= 0 || recurrence.getCount() < former.getCount();
+    }
+    if (recurrence.getUntil() == null) {
+      return false;
+    }
+    if (former.getCount() > 0 || former.getUntil() == null) {
+      return true;
+    }
+    return recurrence.getUntil().isBefore(former.getUntil())
+        && ChronoUnit.DAYS.between(newEvent.getStart().toLocalDate(), recurrence.getUntil()) < ChronoUnit.DAYS.between(oldEvent.getStart()
+                                                                                                                              .toLocalDate(),
+                                                                                                                      former.getUntil());
   }
 
   public static String getResourceBundleLabel(Locale locale, String label) {

@@ -43,7 +43,7 @@ import jakarta.annotation.PostConstruct;
 /**
  * Hands EVA's alerts (EXO-97365) the clashes a meeting's change makes, and
  * retires the ones it resolves. Glue only: on a meeting's new dates, status,
- * recurrence or time zone, an attendee's answer, a meeting's delete or an alert EVA
+ * title, attendees, recurrence or time zone, an attendee's answer, a meeting's delete or an alert EVA
  * asks to check, it calls {@link AgendaEventClashAlertService},
  * asynchronously, so the change never waits, and never fails it.
  */
@@ -111,7 +111,10 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
           boolean recurrenceChanged = modification.hasModification(AgendaEventModificationType.RECURRENCE_UPDATED);
           // A new time zone alone moves the dates past its next change of offset
           if (changed || recurrenceChanged || modification.hasModification(AgendaEventModificationType.TIMEZONE_UPDATED)) {
-            clashAlertService.seriesChanged(modification.getEventId(), modification.getFollowingEventId(), recurrenceChanged);
+            clashAlertService.seriesChanged(modification.getEventId(),
+                                            modification.getFollowingEventId(),
+                                            recurrenceChanged,
+                                            modification.isShortened());
           }
           if (changed) {
             clashAlertService.eventChanged(modification.getEventId(),
@@ -119,7 +122,16 @@ public class AgendaEventClashAlertListener extends Listener<Object, Object> {
                                            moved ? modification.getFormerStart() : null,
                                            moved ? modification.getFormerEnd() : null,
                                            moved ? modification.getFormerAcceptedIdentityIds() : null);
+          } else if (modification.hasModification(AgendaEventModificationType.SUMMARY_UPDATED)) {
+            // Not told as a change: an attendee a move left to answer would lose
+            // the clash
+            clashAlertService.titleChanged(modification.getEventId());
           }
+          // Last: what the change resolved is read again, to tell what is gone
+          clashAlertService.attendeesLeft(modification.getEventId(),
+                                          modification.getFollowingEventId(),
+                                          modification.isShortened(),
+                                          modification.getRemovedIdentityIds());
         }
       }
     } catch (RuntimeException e) {
