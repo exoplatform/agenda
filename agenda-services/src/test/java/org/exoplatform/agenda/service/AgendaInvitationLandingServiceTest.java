@@ -454,6 +454,14 @@ public class AgendaInvitationLandingServiceTest extends BaseAgendaEventTest {
                  () -> land("testuser2", "REQUEST", uid, 0, EventAttendeeResponse.ACCEPTED, object));
   }
 
+  @Test
+  public void testARecurrenceOfTooManyDatesIsNotLanded() throws Exception {
+    String uid = uid();
+    String object = ics("REQUEST", uid, 0, ORGANIZER, "Daily", "RRULE:FREQ=DAILY;COUNT=5001\r\n");
+    assertThrows(IllegalArgumentException.class,
+                 () -> land("testuser2", "REQUEST", uid, 0, EventAttendeeResponse.ACCEPTED, object));
+  }
+
   /**
    * An override moving one occurrence of the series is placed as a confirmed
    * exceptional occurrence carrying the override's own time and title.

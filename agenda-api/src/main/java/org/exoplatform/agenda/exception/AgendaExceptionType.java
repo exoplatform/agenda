@@ -21,7 +21,8 @@ public enum AgendaExceptionType {
   ATTENDEE_IDENTITY_NOT_FOUND("eventAttendee", "agenda.eventAttendeeIdentityMandatory"),
   EVENT_NOT_FOUND("event", "agenda.eventNotFound"),
   EVENT_CYCLIC_DEPENDENCY("eventParent", "agenda.sameIdAsParent"),
-  EVENT_RECURRENCE_NOT_COMPUTABLE("recurrence", "agenda.recurrence.notComputable");
+  EVENT_RECURRENCE_NOT_COMPUTABLE("recurrence", "agenda.recurrence.notComputable"),
+  EVENT_RECURRENCE_TOO_MANY_DATES("recurrence", "agenda.recurrence.tooManyDates");
 
   private String field;
 

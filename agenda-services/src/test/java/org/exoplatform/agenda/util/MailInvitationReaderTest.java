@@ -26,7 +26,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -135,8 +138,26 @@ class MailInvitationReaderTest {
                  () -> MailInvitationReader.read(ics("", "RRULE:FREQ=DAILY;BYHOUR=1,2,3\r\n"), UID));
     assertThrows(IllegalArgumentException.class,
                  () -> MailInvitationReader.read(ics("", "RRULE:FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;"
-                     + "BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20;BYDAY=MO,TU,WE,TH,FR\r\n"), UID));
+                     + "BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20;BYYEARDAY=1,2,3,4,5;"
+                     + "BYDAY=MO,TU,WE,TH,FR\r\n"), UID));
     assertThrows(IllegalArgumentException.class, () -> MailInvitationReader.read(ics("", ""), "x".repeat(300)));
+  }
+
+  /**
+   * Next to a month day, a week day listed several times counts as many times:
+   * 31 month days x 33 Mondays are too many candidates a step, Monday to Friday
+   * next to one month day are not.
+   */
+  @Test
+  void aWeekDayListedSeveralTimesIsCountedAsManyTimes() {
+    String monthDays = IntStream.rangeClosed(1, 31).mapToObj(String::valueOf).collect(Collectors.joining(","));
+    String mondays = String.join(",", Collections.nCopies(33, "MO"));
+    String listed = ics("", "RRULE:FREQ=MONTHLY;BYMONTHDAY=" + monthDays + ";BYDAY=" + mondays + "\r\n");
+    assertThrows(IllegalArgumentException.class, () -> MailInvitationReader.read(listed, UID));
+
+    String workingDays = ics("", "RRULE:FREQ=MONTHLY;BYMONTHDAY=1;BYDAY=MO,TU,WE,TH,FR\r\n");
+    assertEquals(List.of("MO", "TU", "WE", "TH", "FR"),
+                 MailInvitationReader.read(workingDays, UID).recurrence().getByDay());
   }
 
   /**
