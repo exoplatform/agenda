@@ -253,7 +253,7 @@
     {
       "name": "delete_agenda_event",
       "title": "Cancel an event for everybody",
-      "description": "Cancel an event for everybody, when the user may edit it: use it when the user asks to cancel or to delete a whole meeting or a whole recurring series. It leaves everybody's agenda and the invited people are told that it is cancelled. With the event_id of one date of a series that has its own, only that date is cancelled. For any other single date of a series, use cancel_agenda_event. A user who may not edit the event can only decline it for themselves.",
+      "description": "Cancel an event for everybody, when the user may edit it: use it when the user asks to cancel or to delete a whole meeting or a whole recurring series. It leaves everybody's agenda and the invited people are told that it is cancelled. With the event_id of one date of a series that has its own, only that date is cancelled. For any other single date of a series, use cancel_agenda_event. A user who may not edit the event can only decline it for themselves. Once it is deleted, name the event by its title and date, never with a link.",
       "input_schema": {
         "type": "object",
         "properties": {
