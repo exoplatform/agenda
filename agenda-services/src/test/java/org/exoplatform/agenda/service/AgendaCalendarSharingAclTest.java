@@ -68,6 +68,7 @@ import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventRecurrenceType;
+import org.exoplatform.agenda.rest.model.EventSearchResultEntity;
 import org.exoplatform.agenda.search.AgendaSearchConnector;
 import org.exoplatform.agenda.storage.AgendaCalendarStorage;
 import org.exoplatform.agenda.storage.AgendaEventAttendeeStorage;
@@ -75,6 +76,7 @@ import org.exoplatform.agenda.storage.AgendaEventReminderStorage;
 import org.exoplatform.agenda.constant.ReminderPeriodType;
 import org.exoplatform.agenda.model.EventReminder;
 import org.exoplatform.agenda.storage.AgendaEventStorage;
+import org.exoplatform.agenda.util.RestUtils;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValuesParam;
 import org.exoplatform.services.listener.ListenerService;
@@ -505,6 +507,25 @@ class AgendaCalendarSharingAclTest {
     assertEquals("Salary review", forAlice.getSummary());
     assertEquals("Downtown", forAlice.getLocation());
     assertTrue(forAlice.getExcerpts().isEmpty());
+
+    // What REST adds is read by the id of the series: none of it is told
+    AgendaEventConferenceService conferenceService = mock(AgendaEventConferenceService.class);
+    EventSearchResultEntity payload = RestUtils.getEventSearchResultEntity(mock(IdentityManager.class),
+                                                                           calendarService,
+                                                                           eventService,
+                                                                           mock(AgendaRemoteEventService.class),
+                                                                           mock(AgendaEventDatePollService.class),
+                                                                           mock(AgendaEventReminderService.class),
+                                                                           conferenceService,
+                                                                           attendeeService,
+                                                                           forAlice,
+                                                                           null,
+                                                                           ZoneOffset.UTC,
+                                                                           List.of("all"));
+    assertEquals("Salary review", payload.getSummary());
+    assertNull(payload.getAttendees());
+    assertNull(payload.getConferences());
+    org.mockito.Mockito.verifyNoInteractions(conferenceService);
   }
 
   /**

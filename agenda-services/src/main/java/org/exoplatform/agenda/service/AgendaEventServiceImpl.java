@@ -4383,9 +4383,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     List<EventSearchResult> results = showNextDates(found, filter);
     // A page shorter than its limit reads as the last one: the first page is
     // completed for the series left out of it
-    int offset = found.size();
-    for (int read = 0; read < MAX_COMPLETING_READS && filter.getOffset() == 0 && !found.isEmpty() && offset >= filter.getLimit()
-        && results.size() < filter.getLimit(); read++) {
+    int offset = filter.getLimit();
+    boolean lastPage = filter.getOffset() > 0 || found.size() < filter.getLimit();
+    for (int read = 0; read < MAX_COMPLETING_READS && !lastPage && results.size() < filter.getLimit(); read++) {
+      int missing = filter.getLimit() - results.size();
       AgendaEventSearchFilter next = new AgendaEventSearchFilter(filter.getCurrentUserId(),
                                                                  filter.getUserTimeZone(),
                                                                  filter.getTerm(),
@@ -4393,11 +4394,13 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                  filter.getSortFiled(),
                                                                  filter.getSortDirection(),
                                                                  offset,
-                                                                 filter.getLimit() - results.size());
+                                                                 missing);
       next.setSharedCalendarIds(sharedCalendarIds);
       found = agendaSearchConnector.search(next);
-      results.addAll(showNextDates(found, filter));
-      offset += found.size();
+      Set<Long> shownIds = results.stream().map(EventSearchResult::getId).collect(Collectors.toSet());
+      showNextDates(found, filter).stream().filter(event -> !shownIds.contains(event.getId())).forEach(results::add);
+      offset += missing;
+      lastPage = found.isEmpty();
     }
     return results;
   }
@@ -4446,7 +4449,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       if (row != null && row.getStatus() == EventStatus.CANCELLED) {
         return false;
       }
-      if (row == null || isInSearchedSpaces(row, filter)) {
+      if (row == null || row.getCalendarId() == series.getCalendarId() || isInSearchedSpaces(row, filter)) {
         try {
           Event date = getEventOccurrence(series.getId(), occurrenceId, filter.getUserTimeZone(), filter.getCurrentUserId());
           if (date != null) {

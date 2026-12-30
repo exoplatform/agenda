@@ -1971,6 +1971,29 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A series of someone's own calendar is found in a space it only invites:
+   * its next date with a row, in the same calendar, is shown there too.
+   * Mutant: every date with a row refused outside the calendar of the space.
+   *
+   * @throws Exception when an event can't be created or stored
+   */
+  @Test
+  public void aSearchInAnInvitedSpaceShowsTheNextDateWithARow() throws Exception {
+    long spaceOwnerId = Long.parseLong(testuser2Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity, testuser2Identity);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), occurrenceIds(series.getId()).get(0));
+    when(searchConnector.search(any())).thenReturn(List.of(hit(series)));
+
+    EventSearchResult found = searchingEventService.search(filterOf(Long.parseLong(testuser1Identity.getId()),
+                                                                    List.of(spaceOwnerId),
+                                                                    10))
+                                                   .get(0);
+
+    assertEquals(row.getId(), found.getShownDate().getId());
+  }
+
+  /**
    * The first page is completed for a series left out of it, or the page reads
    * as the last one and what follows is never found.
    * Mutant: the page left short.
@@ -1997,6 +2020,11 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     assertEquals(List.of(index.get(1).getId(), index.get(2).getId()),
                  searchingEventService.search(filterOf(organiserId, null, 2)).stream().map(EventSearchResult::getId).toList());
     assertEquals(3, searchingEventService.search(filterOf(organiserId, null, 10)).size());
+
+    // An index that gives a meeting again: it is told once
+    doReturn(index.subList(0, 2), index.subList(1, 2), index.subList(2, 3)).when(searchConnector).search(any());
+    assertEquals(List.of(index.get(1).getId(), index.get(2).getId()),
+                 searchingEventService.search(filterOf(organiserId, null, 2)).stream().map(EventSearchResult::getId).toList());
   }
 
   /**
