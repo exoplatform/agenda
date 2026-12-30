@@ -21,9 +21,11 @@ import java.util.List;
 
 import org.quartz.*;
 
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.service.AgendaEventReminderService;
 import org.exoplatform.agenda.service.AgendaEventService;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.container.*;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.log.ExoLogger;
@@ -63,21 +65,30 @@ public class DailyReminderComputingJob implements Job {
       ZonedDateTime end = start.plusDays(getAgendaEventReminderService().getReminderComputingPeriod());
 
       List<Event> events = getAgendaEventService().getParentRecurrentEvents(start, end, ZoneOffset.UTC);
-      for (Event recurrentEvent : events) {
-        List<Event> occurrences = getAgendaEventService().getEventOccurrencesInPeriod(recurrentEvent,
-                                                                                      start,
-                                                                                      end,
-                                                                                      ZoneOffset.UTC,
-                                                                                      0);
-        for (Event occurrence : occurrences) {
-          getAgendaEventService().saveEventExceptionalOccurrence(recurrentEvent.getId(), occurrence.getOccurrence().getId());
-        }
-      }
+      events.forEach(recurrentEvent -> computeReminderDates(recurrentEvent, start, end));
     } catch (Exception e) {
       LOG.error("Error while computing reminder date of events", e);
     } finally {
       RequestLifeCycle.end();
       ExoContainerContext.setCurrentContainer(currentContainer);
+    }
+  }
+
+  private void computeReminderDates(Event recurrentEvent, ZonedDateTime start, ZonedDateTime end) {
+    try {
+      List<Event> occurrences = getAgendaEventService().getEventOccurrencesInPeriod(recurrentEvent,
+                                                                                    start,
+                                                                                    end,
+                                                                                    ZoneOffset.UTC,
+                                                                                    0);
+      for (Event occurrence : occurrences) {
+        getAgendaEventService().saveEventExceptionalOccurrence(recurrentEvent.getId(), occurrence.getOccurrence().getId());
+      }
+    } catch (UncomputableRecurrenceException e) {
+      // A series that can't be read is left out
+      RecurrenceRules.reportLeftOut(e);
+    } catch (Exception e) {
+      LOG.error("Error while computing reminder date of the series " + recurrentEvent.getId(), e);
     }
   }
 

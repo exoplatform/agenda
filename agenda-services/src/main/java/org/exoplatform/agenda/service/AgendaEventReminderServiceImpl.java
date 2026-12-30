@@ -28,9 +28,11 @@ import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.exception.AgendaException;
 import org.exoplatform.agenda.exception.AgendaExceptionType;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.storage.*;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.commons.api.notification.NotificationContext;
 import org.exoplatform.commons.api.notification.command.NotificationCommand;
@@ -328,14 +330,28 @@ public class AgendaEventReminderServiceImpl implements AgendaEventReminderServic
 
     List<EventReminder> reminders = reminderStorage.getEventReminders(currentMinute, endCurrentMinute);
     for (EventReminder eventReminder : reminders) {
-      Event event = eventStorage.getEventById(eventReminder.getEventId());
-      Calendar calendar = ExoContainerContext.getService(AgendaCalendarService.class).getCalendarById(event.getCalendarId());
-      // do not send a reminder notification of the Recurrent parent event.
-      // do not send a reminder notification if the calendar is removed!
-      if (event.getRecurrence() == null && calendar != null && !calendar.isDeleted()
-          && mayStillBeReminded(event, eventReminder.getReceiverId())) {
-        sendReminderNotification(eventReminder);
+      try {
+        sendDueReminder(eventReminder);
+      } catch (UncomputableRecurrenceException e) {
+        // A series that can't be read is left out
+        RecurrenceRules.reportLeftOut(e);
       }
+    }
+  }
+
+  private void sendDueReminder(EventReminder eventReminder) {
+    Event event = eventStorage.getEventById(eventReminder.getEventId());
+    if (event.getParentId() > 0) {
+      // A stored date is read with its series, as a read of it: it is left out
+      // with a series that can't be read
+      eventStorage.getEventById(event.getParentId());
+    }
+    Calendar calendar = ExoContainerContext.getService(AgendaCalendarService.class).getCalendarById(event.getCalendarId());
+    // do not send a reminder notification of the Recurrent parent event.
+    // do not send a reminder notification if the calendar is removed!
+    if (event.getRecurrence() == null && calendar != null && !calendar.isDeleted()
+        && mayStillBeReminded(event, eventReminder.getReceiverId())) {
+      sendReminderNotification(eventReminder);
     }
   }
 

@@ -443,6 +443,18 @@ public class AgendaInvitationLandingServiceTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A series whose recurrence can't be computed, week numbers in a monthly
+   * rule, is not landed.
+   */
+  @Test
+  public void testARecurrenceThatCantBeComputedIsNotLanded() throws Exception {
+    String uid = uid();
+    String object = ics("REQUEST", uid, 0, ORGANIZER, "Monthly", "RRULE:FREQ=MONTHLY;BYWEEKNO=2;COUNT=5\r\n");
+    assertThrows(IllegalArgumentException.class,
+                 () -> land("testuser2", "REQUEST", uid, 0, EventAttendeeResponse.ACCEPTED, object));
+  }
+
+  /**
    * An override moving one occurrence of the series is placed as a confirmed
    * exceptional occurrence carrying the override's own time and title.
    */

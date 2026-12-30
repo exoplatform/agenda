@@ -53,6 +53,7 @@ import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.constant.EventVisibility;
 import org.exoplatform.agenda.constant.ReminderPeriodType;
 import org.exoplatform.agenda.exception.AgendaException;
+import org.exoplatform.agenda.exception.AgendaExceptionType;
 import org.exoplatform.agenda.mcp.model.AgendaEventAttendeeModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventCollectionModel;
 import org.exoplatform.agenda.mcp.model.AgendaEventModel;
@@ -166,6 +167,8 @@ public class AgendaEventMcpTool implements McpToolPlugin {
 
   private static final String                MSG_USER_NOT_ALLOWED_TO_UPDATE       =
                                                                             "User isn't allowed to update the event with id %s";
+
+  private static final String                MSG_RECURRENCE_NOT_COMPUTABLE        = "This recurrence can't be computed.";
 
   private static final ZoneOffset            TIMEZONE                             = ZoneOffset.UTC;
 
@@ -393,14 +396,19 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                             new EventPermission(true, true, true),
                             true,
                             true);
-    Event createdEvent = agendaEventService.createEvent(event,
-                                                        attendees,
-                                                        null,
-                                                        getDefaultUserEventReminders(),
-                                                        null,
-                                                        null,
-                                                        true,
-                                                        userIdentityId);
+    Event createdEvent;
+    try {
+      createdEvent = agendaEventService.createEvent(event,
+                                                    attendees,
+                                                    null,
+                                                    getDefaultUserEventReminders(),
+                                                    null,
+                                                    null,
+                                                    true,
+                                                    userIdentityId);
+    } catch (AgendaException e) {
+      throw toToolFailure(e);
+    }
     AgendaEventModel model = toAgendaEventModel(createdEvent);
     if (!isSpaceScoped()) {
       model.setConflicts(conflicts);
@@ -682,14 +690,18 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       // caller's reminders and the caller's link to the event's copy in a
       // remote calendar are handed back, so that the save keeps them and the
       // answers. Date options are kept when none are given
-      agendaEventService.updateEvent(existingEvent,
-                                     attendees,
-                                     agendaEventConferenceService.getEventConferences(eventId),
-                                     agendaEventReminderService.getEventReminders(eventId, userIdentityId),
-                                     null,
-                                     agendaRemoteEventService.findRemoteEvent(eventId, userIdentityId),
-                                     false,
-                                     userIdentityId);
+      try {
+        agendaEventService.updateEvent(existingEvent,
+                                       attendees,
+                                       agendaEventConferenceService.getEventConferences(eventId),
+                                       agendaEventReminderService.getEventReminders(eventId, userIdentityId),
+                                       null,
+                                       agendaRemoteEventService.findRemoteEvent(eventId, userIdentityId),
+                                       false,
+                                       userIdentityId);
+      } catch (AgendaException e) {
+        throw toToolFailure(e);
+      }
     } else {
       Map<String, List<String>> fieldsToUpdate = new HashMap<>();
       if (summary != null) {
@@ -708,7 +720,11 @@ public class AgendaEventMcpTool implements McpToolPlugin {
         fieldsToUpdate.put("end", Collections.singletonList(end));
       }
       if (!fieldsToUpdate.isEmpty()) {
-        agendaEventService.updateEventFields(eventId, fieldsToUpdate, false, false, userIdentityId);
+        try {
+          agendaEventService.updateEventFields(eventId, fieldsToUpdate, false, false, userIdentityId);
+        } catch (AgendaException e) {
+          throw toToolFailure(e);
+        }
       }
     }
     AgendaEventModel model = getAgendaEventById(eventId);
@@ -716,6 +732,19 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       model.setConflicts(conflicts);
     }
     return model;
+  }
+
+  /**
+   * @param e the refusal of a save
+   * @return the same refusal, for every case but a recurrence the save
+   *         refuses, told in words the assistant can repeat
+   * @throws IllegalArgumentException for that case
+   */
+  private static AgendaException toToolFailure(AgendaException e) {
+    if (e.getAgendaExceptionType() == AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE) {
+      throw new IllegalArgumentException(MSG_RECURRENCE_NOT_COMPUTABLE, e);
+    }
+    return e;
   }
 
   public void deleteAgendaEvent(Long eventId) throws IllegalAccessException, ObjectNotFoundException {
@@ -859,7 +888,15 @@ public class AgendaEventMcpTool implements McpToolPlugin {
       throw new IllegalAccessException(MSG_USER_NOT_ALLOWED_TO_UPDATE.formatted(eventId));
     }
     long userIdentityId = getCurrentUserIdentityId();
-    agendaEventService.selectEventDateOption(eventId, dateOptionId, userIdentityId);
+    try {
+      agendaEventService.selectEventDateOption(eventId, dateOptionId, userIdentityId);
+    } catch (IllegalStateException e) {
+      if (e.getCause() instanceof AgendaException refusal) {
+        // Throws for a recurrence the save refuses
+        toToolFailure(refusal);
+      }
+      throw e;
+    }
     AgendaEventModel model = getAgendaEventById(eventId);
     if (isSpaceScoped()) {
       return model;

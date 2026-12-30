@@ -24,6 +24,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.TimeZone;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -134,6 +135,28 @@ class EventRecurrenceEndMappingTest {
     } finally {
       TimeZone.setDefault(defaultZone);
     }
+  }
+
+  /**
+   * A series whose second date is past what a date can hold keeps the stored
+   * start and end when it is saved again.
+   */
+  @Test
+  void aSeriesWithADateOutOfRangeKeepsItsStoredStartAndEnd() {
+    Event series = series(ZoneId.of("UTC"));
+    series.setSummary("Series");
+    EventRecurrence recurrence = series.getRecurrence();
+    recurrence.setFrequency(EventRecurrenceFrequency.YEARLY);
+    recurrence.setUntil(null);
+    recurrence.setInterval(1_000_000_000);
+    recurrence.setCount(2);
+    recurrence.setOverallStart(series.getStart());
+    recurrence.setOverallEnd(series.getStart().plusYears(2));
+
+    org.exoplatform.agenda.entity.EventEntity saved = EntityMapper.toEntity(series);
+
+    assertEquals(AgendaDateUtils.toDate(recurrence.getOverallStart()), saved.getStartDate());
+    assertEquals(AgendaDateUtils.toDate(recurrence.getOverallEnd()), saved.getEndDate());
   }
 
   private Event series(ZoneId zoneId) {

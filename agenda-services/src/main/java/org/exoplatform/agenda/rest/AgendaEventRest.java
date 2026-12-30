@@ -722,7 +722,7 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       return Response.status(Status.UNAUTHORIZED).entity(e.getMessage()).build();
     } catch (AgendaException e) {
       LOG.debug("Error in event validation", e);
-      return Response.serverError().entity(e.getAgendaExceptionType().getCompleteMessage()).build();
+      return saveRefusal(e);
     } catch (IllegalArgumentException e) {
       // A value the event's invariants refuse is a caller error, its message a
       // code, as for a patch
@@ -823,7 +823,7 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       return getEventById(event.getId(), "all", userTimeZoneId, false);
     } catch (AgendaException e) {
       LOG.debug("Error in event validation", e);
-      return Response.serverError().entity(e.getAgendaExceptionType().getCompleteMessage()).build();
+      return saveRefusal(e);
     } catch (IllegalArgumentException e) {
       // A value the event's invariants refuse is a caller error, its message a
       // code, as for a patch
@@ -955,7 +955,7 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       return Response.ok(eventEntity).build();
     } catch (AgendaException e) {
       LOG.debug("Error in event validation", e);
-      return Response.serverError().entity(e.getAgendaExceptionType().getCompleteMessage()).build();
+      return saveRefusal(e);
     } catch (IllegalArgumentException e) {
       // An unsupported field, or a value the invariants refuse, is a caller
       // error and not an incident: the message is a code the frontend and
@@ -1162,6 +1162,11 @@ public class AgendaEventRest implements ResourceContainer, Startable {
                e);
       return Response.status(Status.UNAUTHORIZED).entity(e.getMessage()).build();
     } catch (Exception e) {
+      // The confirmed date is refused like any save of it
+      if (e instanceof IllegalStateException && e.getCause() instanceof AgendaException refusal) {
+        LOG.debug("Date option '{}' of event '{}' is refused", dateOptionId, eventId, refusal);
+        return saveRefusal(refusal);
+      }
       LOG.warn("Error voting on event with id '{}' with date option '{}'", eventId, dateOptionId, e);
       return Response.serverError().entity(e.getMessage()).build();
     }
@@ -2176,6 +2181,19 @@ public class AgendaEventRest implements ResourceContainer, Startable {
       return new CapacityErrorEntity(refused.getMessage(), refused.getDate().toString());
     }
     return e.getMessage();
+  }
+
+  /**
+   * @param e the refusal of a save
+   * @return its answer: a 400 with its code for a recurrence that can't be
+   *         saved, else the answer every other refusal keeps
+   */
+  private static Response saveRefusal(AgendaException e) {
+    AgendaExceptionType type = e.getAgendaExceptionType();
+    if (type == AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE) {
+      return Response.status(Status.BAD_REQUEST).entity(type.getMessage()).build();
+    }
+    return Response.serverError().entity(type.getCompleteMessage()).build();
   }
 
 }

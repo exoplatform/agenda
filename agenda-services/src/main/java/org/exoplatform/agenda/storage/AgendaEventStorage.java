@@ -25,14 +25,17 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
 import org.exoplatform.agenda.dao.*;
 import org.exoplatform.agenda.entity.*;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.util.AgendaDateUtils;
 import org.exoplatform.agenda.util.EntityMapper;
+import org.exoplatform.agenda.util.RecurrenceRules;
 import org.exoplatform.agenda.util.Utils;
 import org.exoplatform.commons.api.persistence.ExoTransactional;
 import org.exoplatform.services.log.ExoLogger;
@@ -151,7 +154,21 @@ public class AgendaEventStorage {
     Date startDate = new Date(start.withSecond(0).withNano(0).toEpochSecond() * 1000);
     Date endDate = new Date(end.withSecond(59).toEpochSecond() * 1000);
     List<EventEntity> events = this.eventDAO.getParentRecurrentEventIds(startDate, endDate);
-    return events.stream().map(EntityMapper::fromEntity).collect(Collectors.toList());
+    return events.stream().map(this::readSeries).filter(Objects::nonNull).collect(Collectors.toList());
+  }
+
+  /**
+   * @param eventEntity a series of a list
+   * @return the series, or null when its recurrence can't be read: the list is
+   *         given without it
+   */
+  private Event readSeries(EventEntity eventEntity) {
+    try {
+      return EntityMapper.fromEntity(eventEntity);
+    } catch (UncomputableRecurrenceException e) {
+      RecurrenceRules.reportLeftOut(e);
+      return null;
+    }
   }
 
   public Event getEventById(long eventId) {
