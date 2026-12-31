@@ -7,6 +7,7 @@ import java.time.*;
 import java.util.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import net.fortuna.ical4j.data.CalendarOutputter;
@@ -23,6 +24,7 @@ import org.apache.commons.lang3.math.NumberUtils;
 
 import org.exoplatform.agenda.constant.AgendaEventModificationType;
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
+import org.exoplatform.agenda.constant.EventStatus;
 import org.exoplatform.agenda.model.*;
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.plugin.AgendaGuestUserIdentityProvider;
@@ -743,6 +745,23 @@ public class NotificationUtils {
     return defaultSite;
   }
 
+  /**
+   * Whether the event a notification tells about has no row left: a deletion. A
+   * date cancelled on a series is notified as deleted too, but it is stored,
+   * with the status {@code CANCELLED}, and is read as any other event; so is one
+   * whose notification holds no status.
+   *
+   * @param notification the notification
+   * @return true when there is no event to read
+   */
+  public static boolean isEventDeleted(NotificationInfo notification) {
+    String status = notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_STATUS);
+    return StringUtils.equals(notification.getValueOwnerParameter(STORED_EVENT_MODIFICATION_TYPE),
+                              AgendaEventModificationType.DELETED.name())
+        && StringUtils.isNotBlank(status)
+        && !StringUtils.equals(status, EventStatus.CANCELLED.name());
+  }
+
   public static final TemplateContext buildTemplateParameters(String username,
                                                               SpaceService spaceService,
                                                               AgendaEventAttendeeService agendaEventAttendeeService,
@@ -775,12 +794,18 @@ public class NotificationUtils {
     String eventIdString = notification.getValueOwnerParameter(STORED_PARAMETER_EVENT_ID);
     long eventId = Long.parseLong(eventIdString);
 
-    templateContext.put(TEMPLATE_VARIABLE_RESPONSE_ACCEPTED,
-                        getResponseURL(agendaEventAttendeeService, eventId, username, EventAttendeeResponse.ACCEPTED));
-    templateContext.put(TEMPLATE_VARIABLE_RESPONSE_DECLINED,
-                        getResponseURL(agendaEventAttendeeService, eventId, username, EventAttendeeResponse.DECLINED));
-    templateContext.put(TEMPLATE_VARIABLE_RESPONSE_TENTATIVE,
-                        getResponseURL(agendaEventAttendeeService, eventId, username, EventAttendeeResponse.TENTATIVE));
+    // A deleted event has no token to give: its links are the ones a missing
+    // token leaves, built without asking for it
+    boolean eventDeleted = isEventDeleted(notification);
+    Function<EventAttendeeResponse, String> responseURL =
+                                                        response -> eventDeleted ? buildResponseURL(eventId, response, "")
+                                                                                 : getResponseURL(agendaEventAttendeeService,
+                                                                                                  eventId,
+                                                                                                  username,
+                                                                                                  response);
+    templateContext.put(TEMPLATE_VARIABLE_RESPONSE_ACCEPTED, responseURL.apply(EventAttendeeResponse.ACCEPTED));
+    templateContext.put(TEMPLATE_VARIABLE_RESPONSE_DECLINED, responseURL.apply(EventAttendeeResponse.DECLINED));
+    templateContext.put(TEMPLATE_VARIABLE_RESPONSE_TENTATIVE, responseURL.apply(EventAttendeeResponse.TENTATIVE));
 
     if (StringUtils.equals(modificationStoredType, AgendaEventModificationType.ADDED.name())
         || StringUtils.equals(modificationStoredType, AgendaEventModificationType.UPDATED.name())
@@ -1201,10 +1226,6 @@ public class NotificationUtils {
                                       String username,
                                       EventAttendeeResponse response) {
     String notificationURL = "";
-    String currentDomain = CommonsUtils.getCurrentDomain();
-    if (!currentDomain.endsWith("/")) {
-      currentDomain += "/";
-    }
     if (eventId > 0) {
       String token = agendaEventAttendeeService.generateEncryptedToken(eventId, username, response);
       if (token == null) {
@@ -1216,10 +1237,18 @@ public class NotificationUtils {
           LOG.error("Error while encoding the token of events", e);
         }
       }
-      notificationURL = currentDomain + "portal/rest/v1/agenda/events/" + eventId
-          + "/response/send?response=" + response.name() + "&token=" + token + "&redirect=true";
+      notificationURL = buildResponseURL(eventId, response, token);
     }
     return notificationURL;
+  }
+
+  private static String buildResponseURL(long eventId, EventAttendeeResponse response, String encodedToken) {
+    String currentDomain = CommonsUtils.getCurrentDomain();
+    if (!currentDomain.endsWith("/")) {
+      currentDomain += "/";
+    }
+    return currentDomain + "portal/rest/v1/agenda/events/" + eventId + "/response/send?response=" + response.name() + "&token="
+        + encodedToken + "&redirect=true";
   }
 
   public static String getRecurrenceDetails(Event event) {

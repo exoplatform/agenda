@@ -109,7 +109,8 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
 
     RequestLifeCycle.begin(container);
     try {
-      Event event = getEvent(notification);
+      // A deleted event has no row left to read
+      Event event = isEventDeleted(notification) ? null : getEvent(notification);
       String eventModificationType = notification.getValueOwnerParameter(STORED_EVENT_MODIFICATION_TYPE);
       if (event == null && !StringUtils.equals(eventModificationType, AgendaEventModificationType.DELETED.name())) {
         return null;
@@ -132,10 +133,12 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
       ZoneId timeZone;
       if (agendaUserSettings != null && agendaUserSettings.getTimeZoneId() != null) {
         timeZone = ZoneId.of(agendaUserSettings.getTimeZoneId());
-      } else if (event != null) {
+      } else if (event != null && !ZoneOffset.UTC.equals(event.getTimeZoneId())) {
         timeZone = event.getTimeZoneId();
       } else {
-        timeZone = ZoneOffset.UTC;
+        // The calendar file needs a zone ical4j knows: "Z", the id of
+        // ZoneOffset.UTC, is none
+        timeZone = ZoneId.of("UTC");
       }
 
       TemplateContext templateContext = buildTemplateParameters(username,
