@@ -2429,6 +2429,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     eventModifications.addModificationType(AgendaEventModificationType.UPDATED);
     Utils.detectEventModifiedFields(shortened, series, eventModifications);
     eventModifications.setFollowingEventId(continuationId);
+    // Read before the rows that start from the split on are removed
+    eventModifications.setRemovedIdentityIds(leftOut(attendeeService.getEventAttendees(series.getId()).getEventAttendees(),
+                                                     attendeeService.getEventAttendees(continuationId).getEventAttendees()));
     Event updatedEvent = agendaEventStorage.updateEvent(shortened);
     endSeriesRowsAt(series.getId(), splitFrom);
     Utils.broadcastEvent(listenerService,
@@ -3014,7 +3017,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     // Carries the attendees before and after the change, so that a listener
     // reaches both those the update invited and those it removed
     List<EventAttendee> concernedAttendees = new ArrayList<>(previousAttendees);
-    concernedAttendees.addAll(attendeeService.getEventAttendees(eventId).getEventAttendees());
+    List<EventAttendee> savedAttendees = attendeeService.getEventAttendees(eventId).getEventAttendees();
+    concernedAttendees.addAll(savedAttendees);
+    eventModifications.setRemovedIdentityIds(leftOut(previousAttendees, savedAttendees));
     Utils.broadcastEvent(listenerService,
                          Utils.POST_UPDATE_AGENDA_EVENT_EVENT,
                          eventModifications,
@@ -4280,6 +4285,17 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                     .filter(attendee -> attendee.getResponse() == EventAttendeeResponse.ACCEPTED)
                     .map(EventAttendee::getIdentityId)
                     .collect(Collectors.toSet());
+  }
+
+  /**
+   * @param before the attendee rows before a change
+   * @param after the rows since
+   * @return the identities the change left out
+   */
+  private Set<Long> leftOut(List<EventAttendee> before, List<EventAttendee> after) {
+    Set<Long> leftOut = new HashSet<>(attendeeIdentityIds(before));
+    leftOut.removeAll(attendeeIdentityIds(after));
+    return leftOut;
   }
 
   private void resetResponses(long eventId, Set<Long> keptIdentityIds) {

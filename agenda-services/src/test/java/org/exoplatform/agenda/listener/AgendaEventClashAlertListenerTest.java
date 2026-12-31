@@ -18,10 +18,13 @@ package org.exoplatform.agenda.listener;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -35,6 +38,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -92,23 +96,69 @@ class AgendaEventClashAlertListenerTest {
   }
 
   /**
-   * A new start is handed over with the mover; a new title is not. Mutant:
-   * the date test dropped.
+   * A new start is handed over with the mover; a new title is told as such,
+   * never as a change, and not again when the meeting moved too; another change
+   * is neither. Mutants: the date test dropped; the title ignored, or told as a
+   * change.
    */
   @Test
   void onlyANewDateIsHandedOver() {
     AgendaEventModification title = new AgendaEventModification(20L, 1L, 2L);
     title.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, title, null));
-    verifyNoInteractions(clashAlertService);
+    verify(clashAlertService).titleChanged(20L);
+    AgendaEventModification colour = new AgendaEventModification(20L, 1L, 2L);
+    colour.addModificationType(AgendaEventModificationType.COLOR_UPDATED);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, colour, null));
+    verify(clashAlertService, times(1)).titleChanged(anyLong());
+    verify(clashAlertService, never()).seriesChanged(anyLong(), anyLong(), anyBoolean(), anyBoolean());
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
 
     AgendaEventModification moved = new AgendaEventModification(20L, 1L, 2L);
     moved.addModificationType(AgendaEventModificationType.START_DATE_UPDATED);
+    moved.addModificationType(AgendaEventModificationType.SUMMARY_UPDATED);
     moved.setFormerStart(FORMER_START);
     moved.setFormerEnd(FORMER_START.plusHours(1));
     moved.setFormerAcceptedIdentityIds(Set.of(5L));
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, moved, null));
     verify(clashAlertService).eventChanged(20L, 2L, FORMER_START, FORMER_START.plusHours(1), Set.of(5L));
+    verify(clashAlertService, times(1)).titleChanged(anyLong());
+  }
+
+  /**
+   * A cancelled meeting confirmed again is told as restored, not as a mere
+   * change of status. Mutant: told as a change.
+   */
+  @Test
+  void aMeetingConfirmedAgainIsToldAsRestored() {
+    AgendaEventModification undone = new AgendaEventModification(20L, 1L, 2L);
+    undone.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
+    undone.setRestored(true);
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, undone, null));
+
+    verify(clashAlertService).eventRestored(20L, 2L, null);
+    verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
+  }
+
+  /**
+   * Those a change took out of a meeting are told last, once what it resolved
+   * is, with the series that holds the following dates and whether it ends
+   * sooner. Mutants: told first; either left out.
+   */
+  @Test
+  void thePeopleAChangeTookOutAreToldLast() {
+    AgendaEventModification split = new AgendaEventModification(20L, 1L, 2L);
+    split.addModificationType(AgendaEventModificationType.RECURRENCE_UPDATED);
+    split.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
+    split.setFollowingEventId(30L);
+    split.setShortened(true);
+    split.setRemovedIdentityIds(Set.of(5L));
+    listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, split, null));
+
+    InOrder order = inOrder(clashAlertService);
+    order.verify(clashAlertService).seriesChanged(20L, 30L, true, true);
+    order.verify(clashAlertService).eventChanged(20L, 2L, null, null, null);
+    order.verify(clashAlertService).attendeesLeft(20L, 30L, true, Set.of(5L));
   }
 
   /**
@@ -200,13 +250,13 @@ class AgendaEventClashAlertListenerTest {
     shortened.setFollowingEventId(30L);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, shortened, null));
 
-    verify(clashAlertService).seriesChanged(20L, 30L, true);
+    verify(clashAlertService).seriesChanged(20L, 30L, true, false);
 
     AgendaEventModification otherZone = new AgendaEventModification(21L, 1L, 2L);
     otherZone.addModificationType(AgendaEventModificationType.TIMEZONE_UPDATED);
     listener.onEvent(new Event<>(Utils.POST_UPDATE_AGENDA_EVENT_EVENT, otherZone, null));
 
-    verify(clashAlertService).seriesChanged(21L, 0L, false);
+    verify(clashAlertService).seriesChanged(21L, 0L, false, false);
     verify(clashAlertService, never()).eventChanged(anyLong(), anyLong(), any(), any(), any());
   }
 

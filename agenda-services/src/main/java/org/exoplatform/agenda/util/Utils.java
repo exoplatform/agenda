@@ -22,6 +22,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.text.MessageFormat;
 import java.time.*;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.Date;
 import java.util.function.Function;
@@ -1040,6 +1041,7 @@ public class Utils {
     if (newEvent.getVisibility() != oldEvent.getVisibility()) {
       eventModification.addModificationType(AgendaEventModificationType.VISIBILITY_UPDATED);
     }
+    eventModification.setRestored(newEvent.getStatus() == EventStatus.CONFIRMED && oldEvent.getStatus() == EventStatus.CANCELLED);
     if (newEvent.getStatus() != oldEvent.getStatus()) {
       eventModification.addModificationType(AgendaEventModificationType.STATUS_UPDATED);
       if (EventStatus.CONFIRMED.equals(newEvent.getStatus()) && EventStatus.TENTATIVE.equals(oldEvent.getStatus())) {
@@ -1053,7 +1055,46 @@ public class Utils {
     }
     if (!Objects.equals(newEvent.getRecurrence(), oldEvent.getRecurrence())) {
       eventModification.addModificationType(AgendaEventModificationType.RECURRENCE_UPDATED);
+      eventModification.setShortened(isShortened(newEvent, oldEvent));
     }
+  }
+
+  /**
+   * @param newEvent an event as saved
+   * @param oldEvent the event as it was
+   * @return true when both are series and the new one ends sooner: fewer times,
+   *         an earlier end, or an end where there was none. An end moved
+   *         earlier as many days as the start is no shortening
+   */
+  private static boolean isShortened(Event newEvent, Event oldEvent) {
+    EventRecurrence recurrence = newEvent.getRecurrence();
+    EventRecurrence former = oldEvent.getRecurrence();
+    if (recurrence == null || former == null) {
+      return false;
+    }
+    if (recurrence.getCount() > 0) {
+      return former.getCount() <= 0 || recurrence.getCount() < former.getCount();
+    }
+    if (recurrence.getUntil() == null) {
+      return false;
+    }
+    if (former.getCount() > 0 || former.getUntil() == null) {
+      return true;
+    }
+    return recurrence.getUntil().isBefore(former.getUntil())
+        && ChronoUnit.DAYS.between(getFirstDay(newEvent), recurrence.getUntil()) < ChronoUnit.DAYS.between(getFirstDay(oldEvent),
+                                                                                                          former.getUntil());
+  }
+
+  /**
+   * @param series a series
+   * @return its first day, in its own time zone as the day it ends
+   */
+  private static LocalDate getFirstDay(Event series) {
+    return series.isAllDay() || series.getTimeZoneId() == null ? series.getStart().toLocalDate()
+                                                               : series.getStart()
+                                                                       .withZoneSameInstant(series.getTimeZoneId())
+                                                                       .toLocalDate();
   }
 
   public static String getResourceBundleLabel(Locale locale, String label) {

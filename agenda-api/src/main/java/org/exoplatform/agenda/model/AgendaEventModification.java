@@ -62,6 +62,27 @@ public class AgendaEventModification {
   private transient long                   followingEventId;
 
   /**
+   * The identities of the attendees this change took out of the event; for the
+   * shortening of a series by a "this and upcoming" change, those its
+   * continuation leaves out. Null or empty when it took nobody out. Transient,
+   * as the former dates.
+   */
+  private transient Set<Long>              removedIdentityIds;
+
+  /**
+   * Whether this change ends the series sooner, so that its last dates are
+   * gone: an end that moves with the series is no such change. Transient, as
+   * the former dates.
+   */
+  private transient boolean                shortened;
+
+  /**
+   * Whether this change confirms again a cancelled event, such as a deletion of
+   * one date undone. Transient, as the former dates.
+   */
+  private transient boolean                restored;
+
+  /**
    * Builds a change of an event with what changed.
    *
    * @param eventId the event
