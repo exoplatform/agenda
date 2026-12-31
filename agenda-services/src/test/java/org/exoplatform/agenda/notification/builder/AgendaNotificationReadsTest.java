@@ -67,7 +67,8 @@ import org.exoplatform.social.core.identity.model.Identity;
  * The reads a notification of an event costs: the providers' list is read once
  * for all recipients and every write of it is seen by the next read, and the
  * cancellation of a deleted event reads neither the event nor its tokens, with
- * the same subject, template parameters and calendar file.
+ * the same subject, template parameters and calendar file. A recipient with no
+ * time zone gets the calendar file in UTC.
  */
 public class AgendaNotificationReadsTest extends BaseAgendaEventTest {
 
@@ -136,45 +137,63 @@ public class AgendaNotificationReadsTest extends BaseAgendaEventTest {
 
   @Test
   public void testDeletedEventIsNotReadAndKeepsSubjectParametersAndCalendarFile() throws Exception {
-    // The recipient holds a time zone: without one, the calendar file of a
-    // cancellation cannot be written, a defect of its own
-    setTimeZone(testuser5Identity, "Europe/Paris");
-    try {
-      Event createdEvent = createSpaceEvent();
-      NotificationInfo notification = notificationOf(createdEvent,
-                                                     NotificationUtils.AGENDA_EVENT_MODIFIED_NOTIFICATION_PLUGIN,
-                                                     AgendaEventModificationType.DELETED);
-      notification.setTo("testuser5");
-      // The attendees were read in this same request
-      container.getComponentInstanceOfType(AgendaEventStorage.class).deleteEventAfterRead(createdEvent.getId());
-      restartTransaction();
+    removeTimeZone(testuser5Identity);
+    Event createdEvent = createSpaceEvent();
+    NotificationInfo notification = notificationOf(createdEvent,
+                                                   NotificationUtils.AGENDA_EVENT_MODIFIED_NOTIFICATION_PLUGIN,
+                                                   AgendaEventModificationType.DELETED);
+    notification.setTo("testuser5");
+    // The attendees were read in this same request
+    container.getComponentInstanceOfType(AgendaEventStorage.class).deleteEventAfterRead(createdEvent.getId());
+    restartTransaction();
 
-      RecordingStatementInspector.start();
-      MessageInfo message = renderMail(notification, NotificationUtils.EVENT_MODIFIED_KEY);
-      List<RecordedStatement> statements = RecordingStatementInspector.stop();
-      TemplateContext parameters = parametersOf(notification);
-      assertEquals(statements.toString(), 0, countReads(statements, EVENT_READ));
+    RecordingStatementInspector.start();
+    MessageInfo message = renderMail(notification, NotificationUtils.EVENT_MODIFIED_KEY);
+    List<RecordedStatement> statements = RecordingStatementInspector.stop();
+    TemplateContext parameters = parametersOf(notification);
+    assertEquals(statements.toString(), 0, countReads(statements, EVENT_READ));
 
-      // The control: a notification holding no status reads the event, as
-      // every cancellation did
-      notification.with(NotificationUtils.STORED_PARAMETER_EVENT_STATUS, "");
-      RecordingStatementInspector.start();
-      MessageInfo readingMessage = renderMail(notification, NotificationUtils.EVENT_MODIFIED_KEY);
-      List<RecordedStatement> readingStatements = RecordingStatementInspector.stop();
-      TemplateContext readingParameters = parametersOf(notification);
-      assertEquals("one read for the event and one for each of the three tokens",
-                   4,
-                   countReads(readingStatements, EVENT_READ));
+    // The control: a notification holding no status reads the event
+    notification.with(NotificationUtils.STORED_PARAMETER_EVENT_STATUS, "");
+    RecordingStatementInspector.start();
+    MessageInfo readingMessage = renderMail(notification, NotificationUtils.EVENT_MODIFIED_KEY);
+    List<RecordedStatement> readingStatements = RecordingStatementInspector.stop();
+    TemplateContext readingParameters = parametersOf(notification);
+    assertEquals("one read for the event and one for each of the three tokens",
+                 4,
+                 countReads(readingStatements, EVENT_READ));
 
-      assertNotNull(message);
-      assertNotNull(readingMessage);
-      assertEquals(readingMessage.getSubject(), message.getSubject());
-      assertEquals(calendarFileOf(readingMessage), calendarFileOf(message));
-      assertEquals(withoutStatus(readingParameters), withoutStatus(parameters));
-      assertTrue(String.valueOf(parameters.get("acceptedResponseURL")).endsWith("&token=&redirect=true"));
-    } finally {
-      setTimeZone(testuser5Identity, null);
-    }
+    assertNotNull(message);
+    assertNotNull(readingMessage);
+    assertEquals(readingMessage.getSubject(), message.getSubject());
+    // The attachment's stream is read once
+    String calendarFile = calendarFileOf(message);
+    assertEquals(calendarFileOf(readingMessage), calendarFile);
+    assertEquals(withoutStatus(readingParameters), withoutStatus(parameters));
+    assertTrue(String.valueOf(parameters.get("acceptedResponseURL")).endsWith("&token=&redirect=true"));
+    assertTrue(calendarFile, calendarFile.contains("TZID:Etc/UTC"));
+  }
+
+  @Test
+  public void testEventWithNoTimeZoneIsSentToARecipientWithNone() throws Exception {
+    removeTimeZone(testuser5Identity);
+    ZonedDateTime start = ZonedDateTime.now().withNano(0);
+    Event event = newEventInstance(start, start, false);
+    event.setTimeZoneId(null);
+    Event createdEvent = createSpaceEvent(event);
+    assertEquals("an event stored with no zone is read in this one",
+                 ZoneOffset.UTC,
+                 agendaEventService.getEventById(createdEvent.getId()).getTimeZoneId());
+    NotificationInfo notification = notificationOf(createdEvent,
+                                                   NotificationUtils.AGENDA_EVENT_ADDED_NOTIFICATION_PLUGIN,
+                                                   AgendaEventModificationType.ADDED);
+    notification.setTo("testuser5");
+
+    MessageInfo message = renderMail(notification, NotificationUtils.EVENT_ADDED_KEY);
+
+    assertNotNull(message);
+    String calendarFile = calendarFileOf(message);
+    assertTrue(calendarFile, calendarFile.contains("TZID:Etc/UTC"));
   }
 
   @Test
@@ -197,7 +216,10 @@ public class AgendaNotificationReadsTest extends BaseAgendaEventTest {
 
   private Event createSpaceEvent() throws Exception {
     ZonedDateTime start = ZonedDateTime.now().withNano(0);
-    Event event = newEventInstance(start, start, false);
+    return createSpaceEvent(newEventInstance(start, start, false));
+  }
+
+  private Event createSpaceEvent(Event event) throws Exception {
     return createEvent(event.clone(),
                        Long.parseLong(testuser1Identity.getId()),
                        testuser1Identity,
@@ -308,10 +330,10 @@ public class AgendaNotificationReadsTest extends BaseAgendaEventTest {
     initParams.addParameter(param);
   }
 
-  private void setTimeZone(Identity identity, String timeZoneId) {
+  private void removeTimeZone(Identity identity) {
     long identityId = Long.parseLong(identity.getId());
     AgendaUserSettings settings = agendaUserSettingsService.getAgendaUserSettings(identityId);
-    settings.setTimeZoneId(timeZoneId);
+    settings.setTimeZoneId(null);
     agendaUserSettingsService.saveAgendaUserSettings(identityId, settings);
   }
 

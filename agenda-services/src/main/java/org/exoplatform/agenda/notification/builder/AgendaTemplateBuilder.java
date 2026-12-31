@@ -133,10 +133,12 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
       ZoneId timeZone;
       if (agendaUserSettings != null && agendaUserSettings.getTimeZoneId() != null) {
         timeZone = ZoneId.of(agendaUserSettings.getTimeZoneId());
-      } else if (event != null) {
+      } else if (event != null && !ZoneOffset.UTC.equals(event.getTimeZoneId())) {
         timeZone = event.getTimeZoneId();
       } else {
-        timeZone = ZoneOffset.UTC;
+        // The calendar file needs a zone ical4j knows: "Z", the id of
+        // ZoneOffset.UTC, is none
+        timeZone = ZoneId.of("UTC");
       }
 
       TemplateContext templateContext = buildTemplateParameters(username,
