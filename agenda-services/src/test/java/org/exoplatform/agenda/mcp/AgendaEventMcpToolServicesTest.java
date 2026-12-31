@@ -50,6 +50,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
@@ -2371,6 +2372,67 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     assertEquals(7, answered.size());
     assertTrue(answered.get(1).getAttendees().isEmpty());
     assertNull(answered.get(1).getConferenceUrl());
+  }
+
+  /**
+   * A series found by a search whose next date has its own participants and its
+   * own link is told with those, read once with the ones of the other hits: a
+   * series told by a date that has no row, and a single meeting.
+   * Mutants: the attendees or the conferences read once by the series instead
+   * of its date; the attendees or the conference told from the series.
+   *
+   * @throws Exception when an event can't be created, changed or searched
+   */
+  @Test
+  public void theSearchReadsOnceTheParticipantsOfTheDatesItShows() throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event changed = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity, testuser2Identity);
+    Event plain = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity, testuser2Identity);
+    Event single = listedEvent(start, 0);
+    Event row = agendaEventService.saveEventExceptionalOccurrence(changed.getId(), occurrenceIds(changed.getId()).get(0));
+    agendaEventAttendeeService.saveEventAttendees(agendaEventService.getEventById(row.getId()),
+                                                  List.of(new EventAttendee(0, row.getId(), organiserId, EventAttendeeResponse.ACCEPTED),
+                                                          new EventAttendee(0,
+                                                                            row.getId(),
+                                                                            Long.parseLong(testuser5Identity.getId()),
+                                                                            EventAttendeeResponse.NEEDS_ACTION)),
+                                                  organiserId,
+                                                  false,
+                                                  false,
+                                                  new AgendaEventModification(row.getId(), row.getCalendarId(), organiserId, new HashSet<>()));
+    agendaEventConferenceService.saveEventConferences(row.getId(),
+                                                      List.of(new EventConference(0, row.getId(), "webrtc", "own_uri", null, null, null)));
+    when(searchConnector.search(any())).thenReturn(List.of(hit(changed), hit(plain), hit(single)));
+    // The tool's own readers, apart from the ones the search itself asks
+    AgendaEventAttendeeService toolAttendees = mock(AgendaEventAttendeeService.class,
+                                                    AdditionalAnswers.delegatesTo(agendaEventAttendeeService));
+    AgendaEventConferenceService toolConferences = mock(AgendaEventConferenceService.class,
+                                                        AdditionalAnswers.delegatesTo(agendaEventConferenceService));
+
+    List<AgendaEventModel> found = toolOn(searchingEventService, toolAttendees, toolConferences).searchAgendaEvents("x", null, null, null);
+
+    assertEquals(3, found.size());
+    assertEquals(Set.of(testuser1Identity.getRemoteId(), testuser5Identity.getRemoteId()), userNames(found.get(0)));
+    assertEquals("own_uri", found.get(0).getConferenceUrl());
+    for (AgendaEventModel other : found.subList(1, 3)) {
+      assertEquals(Set.of(testuser1Identity.getRemoteId(), testuser2Identity.getRemoteId()), userNames(other));
+      assertEquals("conf_uri", other.getConferenceUrl());
+    }
+    List<Long> readIds = List.of(row.getId(), plain.getId(), single.getId());
+    verify(toolAttendees).getEventAttendeesByEventIds(readIds);
+    verify(toolConferences).getEventConferencesByEventIds(readIds);
+    verify(toolAttendees, never()).getEventAttendees(anyLong());
+    verify(toolAttendees, never()).getSeriesAttendees(anyLong());
+    verify(toolConferences, never()).getEventConferences(anyLong());
+  }
+
+  /**
+   * @param event an event the tool tells
+   * @return the user names of those who take part in it
+   */
+  private static Set<String> userNames(AgendaEventModel event) {
+    return event.getAttendees().stream().map(attendee -> attendee.getUser().getUsername()).collect(Collectors.toSet());
   }
 
   private Event listedEvent(ZonedDateTime day, int index) throws Exception {
