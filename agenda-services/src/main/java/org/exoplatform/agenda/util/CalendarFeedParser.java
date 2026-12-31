@@ -30,6 +30,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -51,6 +52,7 @@ import net.fortuna.ical4j.model.Period;
 import net.fortuna.ical4j.model.PeriodList;
 import net.fortuna.ical4j.model.Recur;
 import net.fortuna.ical4j.model.Property;
+import net.fortuna.ical4j.model.WeekDay;
 import net.fortuna.ical4j.model.component.VEvent;
 import net.fortuna.ical4j.model.parameter.TzId;
 import net.fortuna.ical4j.model.property.DateListProperty;
@@ -105,7 +107,7 @@ public final class CalendarFeedParser {
    * Most candidate dates one rule may cost. A rule with a COUNT is walked from its
    * first instance, whatever the window, and ical4j keeps what it walks.
    */
-  private static final long   MAX_RULE_WORK           = 500_000;
+  static final long           MAX_RULE_WORK           = 500_000;
 
   /**
    * How many EXDATE comparisons cost one unit of work. ical4j removes excluded
@@ -513,7 +515,8 @@ public final class CalendarFeedParser {
 
   /**
    * An upper bound of the candidates one step of a rule builds: the product of
-   * its BY-lists, each counted for what it expands to within the step.
+   * its BY-lists, each counted for what it expands to within the step, or its
+   * list of positions when that one is longer.
    *
    * @param rule the rule
    * @return the bound, as a double so that no product overflows
@@ -533,12 +536,43 @@ public final class CalendarFeedParser {
       candidates *= rule.getMonthDayList().size() * (yearly && months == 0 ? 12d : 1d);
     }
     if (days > 0) {
-      candidates *= days * (yearly && months == 0 && weeks == 0 ? 53d : (yearly || monthly) ? 5d : 1d);
+      if (rule.getMonthDayList().isEmpty() && rule.getYearDayList().isEmpty()) {
+        // With week numbers, the days of each week listed; by the hour with a
+        // month, those of the whole month, as by the month
+        double perDay = 1d;
+        if (weeks == 0 && yearly && months == 0) {
+          perDay = 53d;
+        } else if (weeks == 0 && (yearly || monthly || (months > 0 && "HOURLY".equals(rule.getFrequency().name())))) {
+          perDay = 5d;
+        }
+        candidates *= days * perDay;
+      } else {
+        // Next to a month day or a year day, the week days filter the dates,
+        // and a week day listed several times keeps a date as many times
+        candidates *= mostListedWeekDay(rule);
+      }
     }
     candidates *= Math.max(rule.getHourList().size(), 1);
     candidates *= Math.max(rule.getMinuteList().size(), 1);
     candidates *= Math.max(rule.getSecondList().size(), 1);
-    return candidates;
+    // Each position listed keeps one candidate, listed twice keeps it twice
+    return Math.max(candidates, rule.getSetPosList().size());
+  }
+
+  /**
+   * How many times the week day listed most often is listed, whatever its
+   * positions in the month or the year.
+   *
+   * @param rule the rule
+   * @return that number, 1 when each week day is listed once or none is
+   */
+  static int mostListedWeekDay(Recur rule) {
+    Map<WeekDay.Day, Integer> listed = new EnumMap<>(WeekDay.Day.class);
+    int most = 1;
+    for (WeekDay weekDay : rule.getDayList()) {
+      most = Math.max(most, listed.merge(weekDay.getDay(), 1, Integer::sum));
+    }
+    return most;
   }
 
   /**

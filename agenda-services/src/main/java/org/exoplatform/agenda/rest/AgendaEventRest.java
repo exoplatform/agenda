@@ -2180,7 +2180,8 @@ public class AgendaEventRest implements ResourceContainer, Startable {
    */
   private static Response saveRefusal(AgendaException e) {
     AgendaExceptionType type = e.getAgendaExceptionType();
-    if (type == AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE) {
+    if (type == AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE
+        || type == AgendaExceptionType.EVENT_RECURRENCE_TOO_MANY_DATES) {
       return Response.status(Status.BAD_REQUEST).entity(type.getMessage()).build();
     }
     return Response.serverError().entity(type.getCompleteMessage()).build();
