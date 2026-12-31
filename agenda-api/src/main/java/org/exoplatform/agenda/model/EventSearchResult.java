@@ -15,10 +15,15 @@ public class EventSearchResult extends Event {
   private boolean      recurrent;
 
   /**
-   * The date of a series whose start and end this result shows, null for a
-   * single event, a series without any date or one whose dates read all have a
-   * row of their own. The result's own id stays the series'.
+   * The date of a series this result shows, with or without a row of its own,
+   * null for a single event. The result's own id stays the series'.
    */
   private Event        shownDate;
+
+  /**
+   * Whether the reader sees the series itself as busy time only, when the
+   * result shows one of its dates: {@link #isMasked()} is then the date's.
+   */
+  private boolean      seriesMasked;
 
 }

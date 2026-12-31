@@ -25,6 +25,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.exoplatform.agenda.constant.EventAttendeeResponse;
@@ -244,6 +245,23 @@ public class AgendaEventStorage {
                    .stream()
                    .map(EntityMapper::fromEntity)
                    .collect(Collectors.toList());
+  }
+
+  /**
+   * Reads the exceptional occurrences of several recurrent events at once,
+   * ordered by start date.
+   *
+   * @param parentRecurrentEventIds parent recurrent {@link Event} technical
+   *          identifiers
+   * @return the exceptional occurrence events by the identifier of their
+   *         series, no entry for a series that has none; no statement is sent
+   *         for no identifier
+   */
+  public Map<Long, List<Event>> getExceptionalOccurrencesOfSeries(Collection<Long> parentRecurrentEventIds) {
+    return Utils.readBySlices(parentRecurrentEventIds, eventDAO::getExceptionalOccurrencesOfSeries)
+                .stream()
+                .map(EntityMapper::fromEntity)
+                .collect(Collectors.groupingBy(Event::getParentId));
   }
 
   /**

@@ -738,6 +738,11 @@ public class RestUtils {
                                                                                           eventSearchResult,
                                                                                           userTimeZone);
 
+      if (eventSearchResult.isSeriesMasked()) {
+        // What follows is read by the id of the series, which the reader sees
+        // as busy time only, even when the date shown is not masked
+        return eventSearchResultEntity;
+      }
       long userIdentityId = RestUtils.getCurrentUserIdentityId(identityManager);
       if (expandProperties.contains("all") || expandProperties.contains("attendees")) {
         fillAttendees(identityManager, agendaEventAttendeeService, eventSearchResultEntity, occurrenceId, 0, readAttendees);

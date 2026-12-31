@@ -1560,7 +1560,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                .filter(event -> isOwnedByOneOf(event.getCalendarId(), spaceIdentityIds))
                .toList();
     Map<Long, EventAttendeeList> readAttendees =
-        agendaEventAttendeeService.getEventAttendeesByEventIds(Utils.getShownContentEventIds(shownResults));
+        agendaEventAttendeeService.getEventAttendeesByEventIds(getShownContentEventIds(shownResults));
     return toAgendaEventModels(shownResults, readAttendees);
   }
 
@@ -1812,6 +1812,25 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   }
 
   /**
+   * @param event an event already returned to the current user
+   * @return the date whose attendees and conference are told: for a series
+   *         found by a search, the one it shows, which may have its own; the
+   *         event itself otherwise
+   */
+  private static Event getShownDate(Event event) {
+    return event instanceof EventSearchResult result && result.getShownDate() != null ? result.getShownDate() : event;
+  }
+
+  /**
+   * @param events events already returned to the current user
+   * @return the identifiers under which the attendees and conferences of the
+   *         dates they show are read
+   */
+  private static List<Long> getShownContentEventIds(List<? extends Event> events) {
+    return Utils.getShownContentEventIds(events.stream().map(AgendaEventMcpTool::getShownDate).toList());
+  }
+
+  /**
    * The answers of the events a listing returns, their conferences read once
    * for all of them.
    *
@@ -1822,7 +1841,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private List<AgendaEventModel> toAgendaEventModels(List<? extends Event> events,
                                                      Map<Long, EventAttendeeList> readAttendees) {
     Map<Long, List<EventConference>> readConferences =
-        agendaEventConferenceService.getEventConferencesByEventIds(Utils.getShownContentEventIds(events));
+        agendaEventConferenceService.getEventConferencesByEventIds(getShownContentEventIds(events));
     return events.stream()
                  .map(event -> toAgendaEventModel(event, readAttendees, readConferences))
                  .filter(Objects::nonNull)
@@ -1837,7 +1856,8 @@ public class AgendaEventMcpTool implements McpToolPlugin {
   private AgendaEventModel toAgendaEventModel(Event event,
                                               Map<Long, EventAttendeeList> readAttendees,
                                               Map<Long, List<EventConference>> readConferences) {
-    List<EventAttendee> shownAttendees = getShownAttendees(event, readAttendees);
+    Event shownDate = getShownDate(event);
+    List<EventAttendee> shownAttendees = getShownAttendees(shownDate, readAttendees);
     List<AgendaEventAttendeeModel> eventAttendees = toAttendeeModels(shownAttendees);
     long currentIdentityId = getCurrentUserIdentityId();
     // Each attendee is shown once, so the current user's entry is their answer
@@ -1857,7 +1877,7 @@ public class AgendaEventMcpTool implements McpToolPlugin {
                                                           .toInstant())),
                                 event.getLocation(),
                                 getUrl(event),
-                                getConferenceUrl(event, readConferences),
+                                getConferenceUrl(shownDate, readConferences),
                                 event.isAllDay(),
                                 eventAttendees,
                                 userAnswer,

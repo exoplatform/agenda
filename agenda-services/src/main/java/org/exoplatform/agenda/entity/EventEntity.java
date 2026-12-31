@@ -70,6 +70,14 @@ import jakarta.persistence.Table;
         + " ORDER BY ev.startDate ASC"
 )
 @NamedQuery(
+    name = "AgendaEvent.getExceptionalOccurrencesOfSeries",
+    query = "SELECT ev FROM AgendaEvent ev"
+        + " LEFT JOIN FETCH ev.recurrence"
+        + " WHERE ev.parent.id IN (:parentEventIds)"
+        + " AND ev.occurrenceId IS NOT NULL"
+        + " ORDER BY ev.startDate ASC"
+)
+@NamedQuery(
     name = "AgendaEvent.lockEvent",
     query = "SELECT ev.id FROM AgendaEvent ev"
         + " WHERE ev.id = :eventId"

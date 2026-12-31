@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -68,6 +69,7 @@ import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventRecurrenceType;
+import org.exoplatform.agenda.rest.model.EventSearchResultEntity;
 import org.exoplatform.agenda.search.AgendaSearchConnector;
 import org.exoplatform.agenda.storage.AgendaCalendarStorage;
 import org.exoplatform.agenda.storage.AgendaEventAttendeeStorage;
@@ -75,6 +77,7 @@ import org.exoplatform.agenda.storage.AgendaEventReminderStorage;
 import org.exoplatform.agenda.constant.ReminderPeriodType;
 import org.exoplatform.agenda.model.EventReminder;
 import org.exoplatform.agenda.storage.AgendaEventStorage;
+import org.exoplatform.agenda.util.RestUtils;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValuesParam;
 import org.exoplatform.services.listener.ListenerService;
@@ -458,6 +461,154 @@ class AgendaCalendarSharingAclTest {
     eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "dent", List.of(5L), null, null, 0, 10));
     org.mockito.Mockito.verify(searchConnector, org.mockito.Mockito.times(3)).search(sent.capture());
     assertTrue(sent.getValue().getSharedCalendarIds().isEmpty(), "a space search reads no shared calendar");
+  }
+
+  /**
+   * Of two private events of the shared calendar, the sharee reads in full the
+   * one they are invited to, and the other as busy time. Who is invited is read
+   * once for both.
+   * Mutants: the invitation not asked; the invitation read per hit.
+   */
+  @Test
+  void aSearchReadsOnceWhoIsInvitedToTheHitsOfASharedCalendar() {
+    long invitedTo = 901L;
+    when(eventStorage.getEventById(invitedTo)).thenAnswer(invocation -> {
+      Event event = event();
+      event.setId(invitedTo);
+      return event;
+    });
+    when(attendeeService.getEventAttendeesByEventIds(List.of(EVENT, invitedTo)))
+                                                                                .thenReturn(Map.of(EVENT,
+                                                                                                   EventAttendeeList.EMPTY_ATTENDEE_LIST,
+                                                                                                   invitedTo,
+                                                                                                   invitation(invitedTo, ALICE)));
+    EventSearchResult second = hit();
+    second.setId(invitedTo);
+    when(searchConnector.search(any())).thenReturn(List.of(hit(), second));
+    clearInvocations(attendeeService);
+
+    List<EventSearchResult> found = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "dent", null, null, null, 0, 10));
+
+    assertTrue(found.get(0).isMasked());
+    assertNull(found.get(0).getSummary());
+    assertFalse(found.get(1).isMasked());
+    assertEquals("Dentist", found.get(1).getSummary());
+    verify(attendeeService).getEventAttendeesByEventIds(any());
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(attendeeService, never()).isEventAttendee(anyLong(), anyLong());
+  }
+
+  /**
+   * A series the sharee reads in full, whose next date alone is private, is
+   * found as busy time on that date: neither the date's title nor the words
+   * that matched are told. The owner reads the date's own title.
+   * Mutants: the texts of the series kept; the texts of the date shown.
+   */
+  @Test
+  void aSearchHitShownAtAPrivateDateIsMaskedForTheSharee() {
+    visibility = EventVisibility.DEFAULT;
+    ZonedDateTime start = nextDateOfSeries();
+    theIndexFindsTheSeriesAt(start, EventVisibility.PRIVATE);
+
+    EventSearchResult forAlice = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
+    assertTrue(forAlice.isMasked());
+    assertFalse(forAlice.isSeriesMasked());
+    assertNull(forAlice.getSummary());
+    assertNull(forAlice.getDescription());
+    assertNull(forAlice.getLocation());
+    assertTrue(forAlice.getExcerpts().isEmpty());
+    assertEquals(start.toInstant(), forAlice.getStart().toInstant(), "the time is what a masked date keeps");
+
+    EventSearchResult forOwner = eventService.search(new AgendaEventSearchFilter(OWNER, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
+    assertFalse(forOwner.isMasked());
+    assertEquals("Salary review", forOwner.getSummary());
+  }
+
+  /**
+   * The other way round: a private series whose next date alone isn't private
+   * is found at that date in full, as the sharee opens it, and never by the
+   * words that matched in the series.
+   * Mutant: the result still masked beside the date's own content.
+   */
+  @Test
+  void aSearchHitOfAPrivateSeriesIsReadInFullAtADateThatIsNot() {
+    ZonedDateTime start = nextDateOfSeries();
+    theIndexFindsTheSeriesAt(start, EventVisibility.DEFAULT);
+
+    EventSearchResult forAlice = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "stand", null, null, null, 0, 10)).get(0);
+
+    assertFalse(forAlice.isMasked());
+    assertFalse(forAlice.getShownDate().isMasked());
+    assertTrue(forAlice.isSeriesMasked());
+    assertEquals("Salary review", forAlice.getSummary());
+    assertEquals("Downtown", forAlice.getLocation());
+    assertTrue(forAlice.getExcerpts().isEmpty());
+
+    // What REST adds is read by the id of the series: none of it is told
+    AgendaEventConferenceService conferenceService = mock(AgendaEventConferenceService.class);
+    EventSearchResultEntity payload = RestUtils.getEventSearchResultEntity(mock(IdentityManager.class),
+                                                                           calendarService,
+                                                                           eventService,
+                                                                           mock(AgendaRemoteEventService.class),
+                                                                           mock(AgendaEventDatePollService.class),
+                                                                           mock(AgendaEventReminderService.class),
+                                                                           conferenceService,
+                                                                           attendeeService,
+                                                                           forAlice,
+                                                                           null,
+                                                                           ZoneOffset.UTC,
+                                                                           List.of("all"));
+    assertEquals("Salary review", payload.getSummary());
+    assertNull(payload.getAttendees());
+    assertNull(payload.getConferences());
+    org.mockito.Mockito.verifyNoInteractions(conferenceService);
+  }
+
+  /**
+   * @return the start of the next date of the series
+   */
+  private ZonedDateTime nextDateOfSeries() {
+    ZonedDateTime next = series().getStart();
+    while (!next.isAfter(ZonedDateTime.now(ZoneOffset.UTC))) {
+      next = next.plusWeeks(1);
+    }
+    return next;
+  }
+
+  /**
+   * Gives the series one row, and makes the index find the series.
+   *
+   * @param start the start of the row's date
+   * @param dateVisibility the visibility of that date alone
+   */
+  private void theIndexFindsTheSeriesAt(ZonedDateTime start, EventVisibility dateVisibility) {
+    when(eventStorage.getExceptionalOccurrencesOfSeries(List.of(SERIES))).thenAnswer(invocation -> Map.of(SERIES,
+                                                                                                          List.of(renamedDate(start,
+                                                                                                                              dateVisibility))));
+    when(searchConnector.search(any())).thenAnswer(invocation -> {
+      EventSearchResult hit = hit();
+      hit.setId(SERIES);
+      hit.setSummary("Standup");
+      hit.setRecurrent(true);
+      return List.of(hit);
+    });
+  }
+
+  /**
+   * @param start when it takes place, where the rule puts it
+   * @param dateVisibility its own visibility
+   * @return the row of a date of the series, renamed alone
+   */
+  private Event renamedDate(ZonedDateTime start, EventVisibility dateVisibility) {
+    Event date = event();
+    date.setId(STORED_DATE);
+    date.setParentId(SERIES);
+    date.setSummary("Salary review");
+    date.setVisibility(dateVisibility);
+    date.setStart(start);
+    date.setEnd(start.plusHours(1));
+    date.setOccurrence(new EventOccurrence(start));
+    return date;
   }
 
   /**

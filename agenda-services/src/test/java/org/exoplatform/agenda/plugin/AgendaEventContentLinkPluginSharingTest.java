@@ -33,6 +33,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.exoplatform.agenda.constant.EventAccess;
 import org.exoplatform.agenda.constant.EventVisibility;
+import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventSearchResult;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.agenda.util.Utils;
@@ -94,6 +95,36 @@ class AgendaEventContentLinkPluginSharingTest {
     when(agendaEventService.search(any())).thenReturn(List.of(hit(1, "Dentist", EventVisibility.PRIVATE, EventAccess.SHARED)));
 
     assertTrue(plugin.search("dent", new Identity("alice"), Locale.ENGLISH, 0, 10).isEmpty());
+  }
+
+  /**
+   * A series is linked by its own title, as its link opens the series, even
+   * when the date the search shows was renamed alone or is masked; a series
+   * the reader can't name is no link, whatever its date.
+   */
+  @Test
+  void aSeriesShownAtARenamedDateLinksByItsOwnTitle() {
+    org.exoplatform.social.core.identity.model.Identity alice = new org.exoplatform.social.core.identity.model.Identity("organization", "alice");
+    alice.setId("3");
+    when(identityManager.getOrCreateUserIdentity(anyString())).thenReturn(alice);
+    when(userAcl.isAnonymousUser(any(Identity.class))).thenReturn(false);
+    EventSearchResult hit = hit(2, "Standup, renamed alone", EventVisibility.DEFAULT, EventAccess.FULL);
+    hit.setShownDate(new Event());
+    EventSearchResult privateDate = hit(2, "Salary review", EventVisibility.PRIVATE, EventAccess.SHARED);
+    privateDate.setShownDate(new Event());
+    EventSearchResult privateSeries = hit(4, "A date that is not private", EventVisibility.DEFAULT, EventAccess.SHARED);
+    privateSeries.setShownDate(new Event());
+    privateSeries.setSeriesMasked(true);
+    when(agendaEventService.search(any())).thenReturn(List.of(hit, privateDate, privateSeries));
+    Event series = new Event();
+    series.setSummary("Standup");
+    when(agendaEventService.getEventById(2)).thenReturn(series);
+
+    assertEquals(List.of("Standup", "Standup"),
+                 plugin.search("stand", new Identity("alice"), Locale.ENGLISH, 0, 10)
+                       .stream()
+                       .map(ContentLinkSearchResult::getTitle)
+                       .toList());
   }
 
   /**
