@@ -579,6 +579,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * from its first save on. Compared as written: the posted dates adjusted as
    * the creation adjusts them, against the date the series' rule gives, read
    * in the series' zone and adjusted the same way.
+   * <p>
+   * An update differs under an identifier the rule gives no date for: the row
+   * then keeps its mark at any dates ({@link #isAtDatesOfSeries}).
    *
    * @param lockedSeries the series, as locked
    * @param event the date as posted, whose occurrence is marked
@@ -589,14 +592,68 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (atSeriesDates == null) {
       return;
     }
-    Event posted = event.clone();
-    adjustEventDatesForWrite(posted);
-    adjustEventDatesForWrite(atSeriesDates);
-    if (lockedSeries.isAllDay() != event.isAllDay()
-        || !isSameInstant(atSeriesDates.getStart(), posted.getStart())
-        || !isSameInstant(atSeriesDates.getEnd(), posted.getEnd())) {
+    if (!hasSameDates(atSeriesDates, event)) {
       event.getOccurrence().setDatesModified(true);
     }
+  }
+
+  /**
+   * Marks a stored date of a series as moved, or not, before an update writes
+   * it. A save that leaves its dates alone keeps the mark of the stored row,
+   * which the REST payload does not carry. A save that changes them marks it,
+   * unless it puts the date back at the dates its series gives it: it is then a
+   * date like the others, which follows the next change of the series. The
+   * dates of a poll are a range its choice replaces, so they never unmark one.
+   *
+   * @param storedEvent the event as stored
+   * @param eventToUpdate the event to write, whose occurrence is marked, if any
+   * @param datesChanged whether this save changes the event's dates
+   */
+  private void markDatesOfOccurrence(Event storedEvent, Event eventToUpdate, boolean datesChanged) {
+    EventOccurrence occurrence = eventToUpdate.getOccurrence();
+    if (occurrence == null) {
+      return;
+    }
+    if (datesChanged) {
+      occurrence.setDatesModified(eventToUpdate.getStatus() == EventStatus.TENTATIVE || !isAtDatesOfSeries(eventToUpdate));
+    } else if (storedEvent.getOccurrence() != null && storedEvent.getOccurrence().isDatesModified()) {
+      occurrence.setDatesModified(true);
+    }
+  }
+
+  /**
+   * Whether a date of a series is at the dates the series' rule gives it.
+   *
+   * @param event the date, with its occurrence
+   * @return false as well when its parent is gone or is no series, and when the
+   *         rule gives no date for its identifier
+   */
+  private boolean isAtDatesOfSeries(Event event) {
+    Event series = agendaEventStorage.getEventById(event.getParentId());
+    if (series == null || event.getOccurrence().getId() == null) {
+      return false;
+    }
+    Event atSeriesDates = dateGivenByRule(series,
+                                          Utils.getOccurrenceId(series.isAllDay(),
+                                                                event.getOccurrence().getId(),
+                                                                series.getTimeZoneId()));
+    return atSeriesDates != null && hasSameDates(atSeriesDates, event);
+  }
+
+  /**
+   * Whether an event is at the dates of its series, both compared as written.
+   *
+   * @param atSeriesDates the date the series' rule gives, adjusted here
+   * @param event the event compared, left as it is
+   * @return whether both start and end together, all day or not alike
+   */
+  private boolean hasSameDates(Event atSeriesDates, Event event) {
+    Event written = event.clone();
+    adjustEventDatesForWrite(written);
+    adjustEventDatesForWrite(atSeriesDates);
+    return atSeriesDates.isAllDay() == event.isAllDay()
+        && isSameInstant(atSeriesDates.getStart(), written.getStart())
+        && isSameInstant(atSeriesDates.getEnd(), written.getEnd());
   }
 
   /**
@@ -615,12 +672,35 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (series.getRecurrence() == null) {
       return null;
     }
+    Event date = dateGivenByRule(series, occurrenceId);
+    return date == null ? dateReadUnmarked(series, occurrenceId) : date;
+  }
+
+  /**
+   * The date a series' rule gives for an occurrence id. An all-day date ends
+   * after the series' whole number of days: the rule ends it the series' length
+   * in seconds after its start, which is another day where the zone's offset
+   * changes in between.
+   *
+   * @param series the series
+   * @param occurrenceId the date's identifier, normalised on the series
+   * @return the rule's date; null when the rule gives none for the identifier,
+   *         or when the event has no rule
+   */
+  private Event dateGivenByRule(Event series, ZonedDateTime occurrenceId) {
+    if (series.getRecurrence() == null) {
+      return null;
+    }
     LocalDate day = Utils.getSeriesDate(series, occurrenceId);
-    return Utils.getOccurrences(series, day.minusDays(1), day.plusDays(1), 0)
-                .stream()
-                .filter(date -> Utils.isSameSeriesDate(series, date.getOccurrence().getId(), occurrenceId))
-                .findFirst()
-                .orElseGet(() -> dateReadUnmarked(series, occurrenceId));
+    Event date = Utils.getOccurrences(series, day.minusDays(1), day.plusDays(1), 0)
+                      .stream()
+                      .filter(given -> Utils.isSameSeriesDate(series, given.getOccurrence().getId(), occurrenceId))
+                      .findFirst()
+                      .orElse(null);
+    if (date != null && series.isAllDay()) {
+      date.setEnd(dateReadUnmarked(series, occurrenceId).getEnd());
+    }
+    return date;
   }
 
   /**
@@ -2970,9 +3050,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     event.setOpen(eventToUpdate.getOpen());
     event.setCapacity(eventToUpdate.getCapacity());
     Utils.detectEventModifiedFields(event, storedEvent, eventModifications);
-    if (eventToUpdate.getOccurrence() != null && eventModifications.hasModifiedDate()) {
-      eventToUpdate.getOccurrence().setDatesModified(true);
-    }
+    markDatesOfOccurrence(storedEvent, eventToUpdate, eventModifications.hasModifiedDate());
     Event updatedEvent = agendaEventStorage.updateEvent(eventToUpdate);
     // A limit written clears the mark first, so that an answer this save
     // stores can report the new limit it fills (D7); the mark is written
@@ -3231,9 +3309,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       eventModifications.setFormerAcceptedIdentityIds(acceptedIdentityIds(attendeeService.getEventAttendees(eventId)
                                                                                          .getEventAttendees()));
     }
-    if (event.getOccurrence() != null && eventModifications.hasModifiedDate()) {
-      event.getOccurrence().setDatesModified(true);
-    }
+    markDatesOfOccurrence(originalEvent, event, eventModifications.hasModifiedDate());
     event = agendaEventStorage.updateEvent(event);
     boolean reachesTheStoredDates = updateAllOccurrences && event.getParentId() <= 0 && event.getRecurrence() != null;
     if (reachesTheStoredDates) {
