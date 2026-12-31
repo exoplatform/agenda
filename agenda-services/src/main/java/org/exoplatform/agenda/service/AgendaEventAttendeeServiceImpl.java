@@ -209,6 +209,32 @@ public class AgendaEventAttendeeServiceImpl implements AgendaEventAttendeeServic
   }
 
   /**
+   * Keeps the attendees of a stored date on it when it takes another
+   * identifier. A stored date is one date, but its rows keep the range of dates
+   * their answers had on the series: read at an earlier identifier, a row
+   * answered « from this date on » would no longer be the date's. The rows valid
+   * at the former identifier lose their range.
+   *
+   * @param dateId the event id of the stored date
+   * @param rows its rows
+   * @param formerOccurrenceId the identifier it had
+   * @return its rows as they are now stored
+   */
+  List<EventAttendee> keepAttendeesOfDate(long dateId, List<EventAttendee> rows, ZonedDateTime formerOccurrenceId) {
+    return rows.stream().map(row -> {
+      if (row.getFromOccurrenceId() == null && row.getUntilOccurrenceId() == null
+          || !SeatRule.coversDate(row, formerOccurrenceId)) {
+        return row;
+      }
+      EventAttendee kept = row.clone();
+      kept.setFromOccurrenceId(null);
+      kept.setUntilOccurrenceId(null);
+      attendeeStorage.saveEventAttendee(kept, dateId);
+      return kept;
+    }).toList();
+  }
+
+  /**
    * Saves the attendees of a date of a series that is over, as a change of the
    * series carries them there: a date over keeps its answers, so the seat a
    * removal frees there goes to nobody.

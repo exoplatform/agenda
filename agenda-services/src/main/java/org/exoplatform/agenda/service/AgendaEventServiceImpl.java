@@ -1201,8 +1201,15 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                copyConferencesTo(seriesConferencesAfter, storedOccurrence.getId()));
       }
 
+      List<EventAttendee> dateAttendees = rowLists.attendees();
+      if (!isSameInstant(occurrenceId, keptId)) {
+        // Not part of the attendee service's contract, as the promotion
+        dateAttendees = ((AgendaEventAttendeeServiceImpl) attendeeService).keepAttendeesOfDate(occurrenceEventId,
+                                                                                               dateAttendees,
+                                                                                               occurrenceId);
+      }
       applySeriesMembershipChange(storedOccurrence,
-                                  rowLists.attendees(),
+                                  dateAttendees,
                                   attendeesAddedToSeries,
                                   attendeesRemovedFromSeries,
                                   modifierIdentityId,

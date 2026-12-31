@@ -499,6 +499,34 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
+   * Somebody who answered « from this date on » stays on that stored date when
+   * its series moves to an earlier hour that gives it an earlier identifier. The
+   * answer starts over, as everybody's does when the hour changes.
+   *
+   * @throws Exception when the series can't be created, answered or updated
+   */
+  @Test
+  public void somebodyWhoAnsweredFromADateOnStaysOnThatStoredDate() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneId.of("America/New_York")).plusDays(3).withHour(21).withMinute(0).withSecond(0).withNano(0);
+    long seriesId = createRepeatedSeries(start, EventRecurrenceFrequency.DAILY, null);
+    ZonedDateTime date = start.plusDays(4);
+    long userId = Long.parseLong(testuser2Identity.getId());
+    agendaEventAttendeeService.sendUpcomingEventResponse(seriesId, date, userId, EventAttendeeResponse.ACCEPTED);
+    long dateId = storeDateInOwnRoom(seriesId, date);
+    restartTransaction();
+    ZonedDateTime formerId = agendaEventService.getEventById(dateId).getOccurrence().getId();
+
+    moveWithoutTheAssistant(seriesId, start.withHour(18), null);
+
+    assertStoredDate(dateId, date.withHour(18));
+    ZonedDateTime newId = agendaEventService.getEventById(dateId).getOccurrence().getId();
+    assertTrue(newId.isBefore(formerId));
+    EventAttendee attendee = agendaEventAttendeeService.getEventAttendees(dateId).getEventAttendee(userId, newId);
+    assertNotNull(attendee);
+    assertEquals(EventAttendeeResponse.NEEDS_ACTION, attendee.getResponse());
+  }
+
+  /**
    * A stored date follows its series to no date another one stands for: here
    * the one a first move left on its former day, which the second move gives
    * back to the series.
