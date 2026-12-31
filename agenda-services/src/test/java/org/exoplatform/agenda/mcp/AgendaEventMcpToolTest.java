@@ -16,6 +16,7 @@
  */
 package org.exoplatform.agenda.mcp;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -32,7 +33,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import java.time.ZoneOffset;
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -66,6 +70,7 @@ import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventAttendee;
 import org.exoplatform.agenda.model.EventAttendeeList;
+import org.exoplatform.agenda.model.EventRecurrence;
 import org.exoplatform.agenda.model.EventConference;
 import org.exoplatform.agenda.model.EventOccurrence;
 import org.exoplatform.agenda.model.EventDateOption;
@@ -107,6 +112,8 @@ class AgendaEventMcpToolTest {
 
   private static final long                  USER_IDENTITY_ID = 5L;
 
+  private static final long                  OTHER_IDENTITY_ID = 6L;
+
   private static final long                  EVENT_ID         = 42L;
 
   private static final long                  SPACE_ID         = 7L;
@@ -120,6 +127,11 @@ class AgendaEventMcpToolTest {
   private static final ZonedDateTime         START            = ZonedDateTime.of(2026, 7, 20, 9, 0, 0, 0, ZoneOffset.UTC);
 
   private static final ZonedDateTime         END              = ZonedDateTime.of(2026, 7, 20, 10, 0, 0, 0, ZoneOffset.UTC);
+
+  /** A start to come, at nine: people are told of nothing already over. */
+  private static final ZonedDateTime         NEXT_START       = ZonedDateTime.now(ZoneOffset.UTC).plusDays(30).withHour(9).withMinute(0).withSecond(0).withNano(0);
+
+  private static final ZonedDateTime         NEXT_END         = NEXT_START.plusHours(1);
 
   private static final String                WINDOW_START_TEXT = "2026-07-20T00:00:00Z";
 
@@ -311,14 +323,14 @@ class AgendaEventMcpToolTest {
   @Test
   void updateAgendaEventWithoutEventIdFails() throws Exception {
     assertThrows(IllegalArgumentException.class,
-                 () -> tool.updateAgendaEvent(null, "summary", null, null, null, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(null, "summary", null, null, null, null, null, null, null, null, null, null));
   }
 
   @Test
   void updateAgendaEventWithoutPermissionFails() throws Exception {
     when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(false);
     assertThrows(IllegalAccessException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, "summary", null, null, null, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, "summary", null, null, null, null, null, null, null, null, null, null));
   }
 
   // --- delete_agenda_event -------------------------------------------------
@@ -389,6 +401,7 @@ class AgendaEventMcpToolTest {
     Event exceptional = Mockito.mock(Event.class);
     when(exceptional.getId()).thenReturn(99L);
     when(agendaEventService.saveEventExceptionalOccurrence(eq(EVENT_ID), any())).thenReturn(exceptional);
+    stubSeriesDate(START);
 
     tool.cancelAgendaEvent(EVENT_ID, "2026-07-20T09:00:00Z");
 
@@ -785,7 +798,7 @@ class AgendaEventMcpToolTest {
     when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(existing);
 
     AgendaEventModel model =
-                           tool.updateAgendaEvent(EVENT_ID, "New summary", null, null, null, null, null, null, null, null, null);
+                           tool.updateAgendaEvent(EVENT_ID, "New summary", null, null, null, null, null, null, null, null, null, null);
 
     assertNotNull(model);
     assertTrue(model.getConflicts().isAllAvailable());
@@ -816,7 +829,7 @@ class AgendaEventMcpToolTest {
                            null,
                            null,
                            null,
-                           null);
+                           null, null);
 
     verify(agendaEventService).updateEventFields(EVENT_ID,
                                                  Map.of("start",
@@ -828,12 +841,558 @@ class AgendaEventMcpToolTest {
                                                  USER_IDENTITY_ID);
   }
 
+  /**
+   * The invited people are told of a new time or place, and of nothing else: a
+   * title, a description, or a value given again as it is stored (EXO-98649).
+   */
+  @Test
+  void updateAgendaEventTellsOfANewTimeOrPlaceOnly() throws Exception {
+    assertUpdateTells(true, null, "Another room", null, null);
+    assertUpdateTells(true, null, null, rfc(NEXT_START.plusHours(1)), null);
+    assertUpdateTells(true, null, null, null, rfc(NEXT_END.plusHours(1)));
+    assertUpdateTells(true, "New title", null, rfc(NEXT_START.minusHours(1)), null);
+
+    assertUpdateTells(false, "New title", null, null, null);
+    assertUpdateTells(false, "New title", "Room", null, null);
+    assertUpdateTells(false, null, null, rfc(NEXT_START), rfc(NEXT_END));
+    // The same moment, written in another zone
+    assertUpdateTells(false, null, null, rfc(NEXT_START.withZoneSameInstant(ZoneOffset.ofHours(9))), null);
+  }
+
+  /** With nobody else invited, there is nobody to tell. */
+  @Test
+  void updateAgendaEventTellsNobodyWhenTheUserIsAlone() throws Exception {
+    stubStoredEventWith(attendee(USER_IDENTITY_ID));
+
+    tool.updateAgendaEvent(EVENT_ID, null, null, "Another room", null, null, null, null, null, null, null, null);
+
+    verify(agendaEventService).updateEventFields(eq(EVENT_ID), any(), eq(false), eq(false), eq(USER_IDENTITY_ID));
+  }
+
+  /** A new repetition is told, the stored one given again is not. */
+  @Test
+  void updateAgendaEventTellsOfANewRepetitionOnly() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setRecurrence(weekly(1, null));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+
+    stored.setRecurrence(weekly(1, null));
+    updateRepetition("weekly", 2);
+    verifySeriesUpdateTells(true);
+
+    // The page stores the start's own day, which the tool doesn't give: the
+    // same dates. Read in the event's zone: there it is already the next day
+    stored.setRecurrence(weekly(1, List.of(dayCode(NEXT_START))));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+    stored.setTimeZoneId(ZoneOffset.ofHours(18));
+    stored.setRecurrence(weekly(1, List.of(dayCode(NEXT_START.plusDays(1)))));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+    // Another day than the start's, which the change keeps: the same dates
+    stored.setTimeZoneId(null);
+    stored.setRecurrence(weekly(1, List.of(dayCode(NEXT_START.plusDays(1)))));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+
+    // The same for a month's day
+    stored.setRecurrence(monthly(NEXT_START.getDayOfMonth()));
+    updateRepetition("monthly", 1);
+    verifySeriesUpdateTells(false);
+    stored.setRecurrence(monthly(NEXT_START.getDayOfMonth() == 1 ? 2 : 1));
+    updateRepetition("monthly", 1);
+    verifySeriesUpdateTells(false);
+
+    // Every Monday and Wednesday stays so, and becomes every day once told
+    stored.setRecurrence(weekly(1, List.of("MO", "WE")));
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(false);
+    updateRepetition("daily", 1);
+    verifySeriesUpdateTells(true);
+
+    stored.setRecurrence(null);
+    updateRepetition("weekly", 1);
+    verifySeriesUpdateTells(true);
+  }
+
+  /** A frequency given again keeps what the call leaves out; another one is a new repetition. */
+  @Test
+  void updateAgendaEventKeepsWhatIsNotGivenOfARepetition() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    LocalDate lastDay = NEXT_START.plusDays(90).toLocalDate();
+
+    assertRepetitionSaved(stored, "weekly", null, null, null, 2, 8, null, true);
+    // What some models send for an argument they leave out
+    assertRepetitionSaved(stored, "WEEKLY", 0, "", 0, 2, 8, null, true);
+    assertRepetitionSaved(stored, "weekly", 3, null, null, 3, 8, null, true);
+    assertRepetitionSaved(stored, "weekly", null, null, 5, 2, 5, null, true);
+    assertRepetitionSaved(stored, "weekly", null, lastDay.toString(), null, 2, 0, lastDay, true);
+    assertRepetitionSaved(stored, "weekly", null, null, -1, 2, 0, null, true);
+    // A last day given instead of a number of dates
+    assertRepetitionSaved(stored, "weekly", null, lastDay.toString(), -1, 2, 0, lastDay, true);
+    assertRepetitionSaved(stored, "weekly", null, lastDay.toString(), 5, 2, 5, null, true);
+
+    assertRepetitionSaved(stored, "daily", null, null, null, 1, 0, null, false);
+    assertRepetitionSaved(stored, "daily", null, null, 4, 1, 4, null, false);
+  }
+
+  /**
+   * Changes the repetition of a series on Mondays and Wednesdays, every two
+   * weeks, 8 times, and asserts the one saved.
+   */
+  private void assertRepetitionSaved(Event stored, // NOSONAR what is given, then what is expected
+                                     String frequency,
+                                     Integer interval,
+                                     String until,
+                                     Integer count,
+                                     int savedInterval,
+                                     int savedCount,
+                                     LocalDate savedUntil,
+                                     boolean daysKept) throws Exception {
+    stored.setRecurrence(weekly(2, List.of("MO", "WE")));
+    stored.getRecurrence().setCount(8);
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, frequency, interval, until, count, null, null);
+    verifySeriesUpdateTells(!(daysKept && savedInterval == 2 && savedCount == 8));
+    EventRecurrence saved = stored.getRecurrence();
+    assertEquals(savedInterval, saved.getInterval());
+    assertEquals(savedCount, saved.getCount());
+    assertEquals(savedUntil, saved.getUntil());
+    assertEquals(daysKept ? List.of("MO", "WE") : null, saved.getByDay());
+  }
+
+  /**
+   * A series over gets one more date when its first one moves a day earlier:
+   * the invited people are told, whether it stores its day or not.
+   */
+  @Test
+  void updateAgendaEventTellsOfAFinishedSeriesThatGetsADateToCome() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime tomorrow = ZonedDateTime.now(ZoneOffset.UTC).plusDays(1).withHour(12).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime start = tomorrow.minusDays(27);
+    for (List<String> days : Arrays.asList(null, List.of(dayCode(start)))) {
+      stored.setStart(start);
+      stored.setEnd(start.plusHours(1));
+      stored.setTimeZoneId(ZoneOffset.UTC);
+      stored.setRecurrence(weekly(1, days));
+      stored.getRecurrence().setUntil(tomorrow.toLocalDate());
+      stored.getRecurrence().setOverallEnd(tomorrow.minusDays(6).plusHours(1));
+      // Three days earlier, its last date was yesterday
+      assertMoveTells(false, start.minusDays(3));
+      stored.setStart(start);
+      stored.setEnd(start.plusHours(1));
+      stored.setRecurrence(weekly(1, days));
+      stored.getRecurrence().setUntil(tomorrow.toLocalDate());
+      stored.getRecurrence().setOverallEnd(tomorrow.minusDays(6).plusHours(1));
+      assertMoveTells(true, start.minusDays(1));
+    }
+  }
+
+  /**
+   * @param told whether the invited people are told
+   * @param newStart the first date given to the stored series, for one hour
+   */
+  private void assertMoveTells(boolean told, ZonedDateTime newStart) throws Exception {
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, rfc(newStart), rfc(newStart.plusHours(1)), null, null, null, null, null, null);
+    Object[] tellInvited = Mockito.mockingDetails(agendaEventService)
+                                  .getInvocations()
+                                  .stream()
+                                  .filter(call -> call.getMethod().getName().startsWith("updateEvent"))
+                                  .map(call -> call.getArgument(call.getArguments().length - 2))
+                                  .toArray();
+    assertArrayEquals(new Object[] { told }, tellInvited);
+  }
+
+  /** One cancelled date is told as cancelled, once, and to somebody only. */
+  @Test
+  void cancelSingleOccurrenceTellsItIsCancelled() throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    Event date = buildEvent(99L, CALENDAR_ID, NEXT_START, NEXT_END, EventStatus.CONFIRMED);
+    date.setModifierId(OTHER_IDENTITY_ID);
+    when(agendaEventService.saveEventExceptionalOccurrence(eq(EVENT_ID), any())).thenReturn(date);
+    stubSeriesDate(NEXT_START);
+    List<EventAttendee> invited = List.of(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    when(agendaEventAttendeeService.getEventAttendees(99L)).thenReturn(new EventAttendeeList(invited));
+
+    tool.cancelAgendaEvent(EVENT_ID, rfc(NEXT_START));
+
+    verify(agendaEventAttendeeService, times(1)).sendInvitations(eq(date),
+                                                                 eq(invited),
+                                                                 argThat(m -> m.hasModification(AgendaEventModificationType.DELETED)
+                                                                              && m.getModifierId() == USER_IDENTITY_ID));
+    // The messages read who cancelled on the event, not on the modification
+    assertEquals(USER_IDENTITY_ID, date.getModifierId());
+
+    Mockito.clearInvocations(agendaEventAttendeeService);
+    date.setStatus(EventStatus.CANCELLED);
+    tool.cancelAgendaEvent(EVENT_ID, rfc(NEXT_START));
+    date.setStatus(EventStatus.CONFIRMED);
+    when(agendaEventAttendeeService.getEventAttendees(99L)).thenReturn(new EventAttendeeList(List.of(attendee(USER_IDENTITY_ID))));
+    tool.cancelAgendaEvent(EVENT_ID, rfc(NEXT_START));
+    // A date already over
+    when(agendaEventAttendeeService.getEventAttendees(99L)).thenReturn(new EventAttendeeList(invited));
+    date.setStart(START);
+    date.setEnd(END);
+    tool.cancelAgendaEvent(EVENT_ID, rfc(NEXT_START));
+
+    verify(agendaEventAttendeeService, never()).sendInvitations(any(), any(), any());
+  }
+
+  /** A day the series doesn't have is refused, and nothing is written. */
+  @Test
+  void cancelSingleOccurrenceRefusesADayTheSeriesDoesNotHave() throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSeriesDate(NEXT_START);
+    when(agendaEventService.getEventOccurrence(eq(EVENT_ID), any(), any(), eq(USER_IDENTITY_ID))).thenReturn(null);
+    String day = rfc(NEXT_START);
+    assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, day));
+
+    Event series = stubSeriesDate(NEXT_START);
+    // A weekly one, found by its UTC day: in Auckland it is on the next day
+    series.setTimeZoneId(ZoneOffset.ofHours(13));
+    String dayBefore = rfc(NEXT_START.withHour(1));
+    Event evening = buildEvent(0L, CALENDAR_ID, NEXT_START.withHour(20), NEXT_END.withHour(21), EventStatus.CONFIRMED);
+    evening.setOccurrence(new EventOccurrence(NEXT_START.withHour(20), false, false));
+    when(agendaEventService.getEventOccurrence(eq(EVENT_ID), any(), any(), eq(USER_IDENTITY_ID))).thenReturn(evening);
+    assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, dayBefore));
+
+    // An hourly series: the service answers another date of the same day
+    series = stubSeriesDate(NEXT_START);
+    series.getRecurrence().setFrequency(EventRecurrenceFrequency.HOURLY);
+    String halfPast = rfc(NEXT_START.plusMinutes(30));
+    assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, halfPast));
+
+    verify(agendaEventService, never()).saveEventExceptionalOccurrence(anyLong(), any());
+  }
+
+  /** An event over before and after its change is told to nobody. */
+  @Test
+  void updateAgendaEventTellsNobodyOfAnEventAlreadyOver() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setStart(START);
+    stored.setEnd(END);
+    updateAndVerifyTold(false, "Another room", null, null, false);
+    updateAndVerifyTold(false, null, rfc(START.plusHours(1)), rfc(END.plusHours(1)), false);
+    // Moved from the past to the future, then from the future to the past
+    updateAndVerifyTold(true, null, rfc(NEXT_START), rfc(NEXT_END), false);
+    stored.setStart(NEXT_START);
+    stored.setEnd(NEXT_END);
+    updateAndVerifyTold(true, null, rfc(START), rfc(END), false);
+
+    // A series that began in the past is over after its last date only
+    stored.setStart(START);
+    stored.setEnd(END);
+    stored.setRecurrence(weekly(1, null));
+    updateAndVerifyTold(true, "Another room", null, null, true);
+    stored.getRecurrence().setOverallEnd(NEXT_END);
+    updateAndVerifyTold(true, "Another room", null, null, true);
+    stored.getRecurrence().setOverallEnd(END.plusDays(7));
+    updateAndVerifyTold(false, "Another room", null, null, true);
+
+    // The same series given a repetition: over when its last date is
+    assertRepetitionTells(false, stored, "Another room", null, null);
+    assertRepetitionTells(false, stored, null, START.plusDays(14), null);
+    assertRepetitionTells(true, stored, null, NEXT_START, null);
+    assertRepetitionTells(false, stored, null, null, 3);
+    assertRepetitionTells(true, stored, null, null, 500);
+    stored.getRecurrence().setCount(3);
+    assertRepetitionTells(false, stored, "Another room", null, 3);
+    stored.getRecurrence().setCount(0);
+    stored.getRecurrence().setInterval(2);
+    assertRepetitionTells(true, stored, null, null, null);
+  }
+
+  /** A series whose last date was postponed on its own isn't over yet. */
+  @Test
+  void updateAgendaEventTellsOfASeriesWithAPostponedDate() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setStart(START);
+    stored.setEnd(END);
+    stored.setRecurrence(weekly(1, null));
+    stored.getRecurrence().setOverallEnd(END.plusDays(7));
+    Event postponed = buildEvent(99L, CALENDAR_ID, NEXT_START, NEXT_END, EventStatus.CONFIRMED);
+    when(agendaEventService.getExceptionalOccurrenceEvents(eq(EVENT_ID), any(), eq(USER_IDENTITY_ID))).thenReturn(List.of(postponed));
+    updateAndVerifyTold(true, "Another room", null, null, true);
+
+    postponed.setStatus(EventStatus.CANCELLED);
+    updateAndVerifyTold(false, "Another room", null, null, true);
+    postponed.setStatus(EventStatus.CONFIRMED);
+    postponed.setEnd(END.plusDays(8));
+    updateAndVerifyTold(false, "Another room", null, null, true);
+  }
+
+  /**
+   * The end stored for a number of hours can be too early, on a series saved
+   * before EXO-98660 or repeated with a filter: the series is over after its last
+   * date.
+   */
+  @Test
+  void updateAgendaEventTellsOfAnHourlySeriesStillRunning() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).minusHours(3).withNano(0);
+    stored.setStart(start);
+    stored.setEnd(start.plusMinutes(30));
+    stored.setTimeZoneId(ZoneOffset.UTC);
+    stored.setRecurrence(weekly(1, null));
+    stored.getRecurrence().setFrequency(EventRecurrenceFrequency.HOURLY);
+    stored.getRecurrence().setOverallEnd(start.plusMinutes(30));
+    stored.getRecurrence().setCount(8);
+    updateAndVerifyTold(true, "Another room", null, null, true);
+    stored.getRecurrence().setCount(2);
+    updateAndVerifyTold(false, "Another room", null, null, true);
+  }
+
+  /** A rare repetition whose next date is more than five years away isn't over; one that has none left is. */
+  @Test
+  void updateAgendaEventTellsOfARareRepetition() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).minusYears(4).withNano(0);
+    stored.setStart(start);
+    stored.setEnd(start.plusHours(1));
+    stored.setTimeZoneId(ZoneOffset.UTC);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 10, null, 3, null, null);
+    verifySeriesUpdateTells(true);
+    Mockito.clearInvocations(agendaEventService);
+    stored.setRecurrence(null);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, "yearly", 1, null, 3, null, null);
+    verifySeriesUpdateTells(false);
+  }
+
+  /** A repetition that begins years from now is to come, however far. */
+  @Test
+  void updateAgendaEventTellsOfARepetitionFarAhead() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    stored.setStart(START);
+    stored.setEnd(END);
+    ZonedDateTime far = NEXT_START.plusYears(6);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, rfc(far), rfc(far.plusHours(1)), "weekly", 1, null, 5, null, null);
+    verifySeriesUpdateTells(true);
+  }
+
+  /**
+   * A stored date of a series doesn't repeat: a repetition given with its new
+   * title is dropped by the service, and tells nobody.
+   */
+  @Test
+  void updateAgendaEventIgnoresARepetitionGivenForOneDate() throws Exception {
+    Event date = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    date.setOccurrence(new EventOccurrence(NEXT_START, true, false));
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, "New title", null, null, null, null, "weekly", 1, null, null, null, null);
+    verifySeriesUpdateTells(false);
+  }
+
+  /**
+   * A date poll isn't moved, since every vote would be lost: not even with a
+   * new repetition. Its place changes, and is told.
+   */
+  @Test
+  void updateAgendaEventRefusesToMoveADatePoll() throws Exception {
+    Event poll = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    poll.setStatus(EventStatus.TENTATIVE);
+    String later = rfc(NEXT_START.plusHours(2));
+    String laterEnd = rfc(NEXT_END.plusHours(2));
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, later, null, null, null, null, null, null, null));
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, null, laterEnd, null, null, null, null, null, null));
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.updateAgendaEvent(EVENT_ID, null, null, null, later, laterEnd, "weekly", 1, null, null, null, null));
+    verify(agendaEventService, never()).updateEventFields(anyLong(), any(), anyBoolean(), anyBoolean(), anyLong());
+    verify(agendaEventService, never()).updateEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), anyLong());
+
+    updateAndVerifyTold(true, "Another room", rfc(NEXT_START), rfc(NEXT_END), false);
+  }
+
+  /**
+   * An all-day event takes the day as written, whatever its offset, with a
+   * repetition as without one: the comparison and the save agree.
+   */
+  @Test
+  void updateAgendaEventReadsTheDayOfAnAllDaySeriesAsWritten() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime day = NEXT_START.toLocalDate().atStartOfDay(ZoneOffset.UTC);
+    stored.setAllDay(true);
+    stored.setStart(day);
+    stored.setEnd(day.plusDays(1).minusSeconds(1));
+    stored.setRecurrence(weekly(1, null));
+    Mockito.clearInvocations(agendaEventService);
+
+    String sameDay = rfc(day.withZoneSameLocal(ZoneOffset.ofHours(1)));
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, sameDay, sameDay, "weekly", 1, null, null, null, null);
+
+    verifySeriesUpdateTells(false);
+    assertEquals(day, stored.getStart());
+    assertEquals(day.plusDays(1).minusSeconds(1), stored.getEnd());
+
+    // The bounds the tools return, in the offset of a user east then west of
+    // UTC, where they write the day after or the day before
+    for (int offset : List.of(1, -5)) {
+      String start = rfc(day.withZoneSameInstant(ZoneOffset.ofHours(offset)));
+      String end = rfc(day.plusDays(1).minusSeconds(1).withZoneSameInstant(ZoneOffset.ofHours(offset)));
+      Mockito.clearInvocations(agendaEventService);
+      tool.updateAgendaEvent(EVENT_ID, null, null, null, start, end, "weekly", 1, null, null, null, null);
+      verifySeriesUpdateTells(false);
+      assertEquals(day, stored.getStart());
+      assertEquals(day.plusDays(1).minusSeconds(1), stored.getEnd());
+
+      stored.setRecurrence(null);
+      Mockito.clearInvocations(agendaEventService);
+      tool.updateAgendaEvent(EVENT_ID, null, null, null, start, end, null, null, null, null, null, null);
+      verify(agendaEventService).updateEventFields(eq(EVENT_ID),
+                                                   argThat(f -> f.get("start").get(0).startsWith(day.toLocalDate().toString())
+                                                                && f.get("end").get(0).startsWith(day.toLocalDate().toString())),
+                                                   eq(false),
+                                                   eq(false),
+                                                   eq(USER_IDENTITY_ID));
+      stored.setRecurrence(weekly(1, null));
+    }
+  }
+
+  /** An all-day event of yesterday moved to today isn't over: it is told. */
+  @Test
+  void updateAgendaEventTellsOfAnAllDayEventMovedToToday() throws Exception {
+    Event stored = stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    ZonedDateTime today = ZonedDateTime.now(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC);
+    stored.setAllDay(true);
+    stored.setStart(today.minusDays(1));
+    stored.setEnd(today.minusSeconds(1));
+
+    updateAndVerifyTold(true, null, rfc(today), rfc(today), false);
+    updateAndVerifyTold(false, null, rfc(today.minusDays(2)), rfc(today.minusDays(2)), false);
+  }
+
+  /** A blank start is the service's to refuse. */
+  @Test
+  void updateAgendaEventLeavesABlankStartToTheService() throws Exception {
+    stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    updateAndVerifyTold(false, null, "", null, false);
+  }
+
+  /**
+   * Asserts whether an update tells the invited people.
+   *
+   * @param told expected answer
+   * @param summary title given, or null
+   * @param location place given, or null
+   * @param start start given, or null
+   * @param end end given, or null
+   */
+  private void assertUpdateTells(boolean told, String summary, String location, String start, String end) throws Exception {
+    stubStoredEventWith(attendee(USER_IDENTITY_ID), attendee(OTHER_IDENTITY_ID));
+    Mockito.clearInvocations(agendaEventService);
+
+    tool.updateAgendaEvent(EVENT_ID, summary, null, location, start, end, null, null, null, null, null, null);
+
+    verify(agendaEventService, times(1)).updateEventFields(eq(EVENT_ID), any(), eq(false), eq(told), eq(USER_IDENTITY_ID));
+  }
+
+  /**
+   * @param attendees who is invited to the stored event
+   * @return the stored event, in the place « Room »
+   */
+  private Event stubStoredEventWith(EventAttendee... attendees) throws Exception {
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    stubSpaceCalendarChain(SPACE_ID, SPACE_PRETTY_NAME, OWNER_IDENTITY_ID, CALENDAR_ID);
+    Event stored = buildEvent(EVENT_ID, CALENDAR_ID, NEXT_START, NEXT_END, EventStatus.CONFIRMED);
+    stored.setLocation("Room");
+    when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(stored);
+    when(agendaEventAttendeeService.getEventAttendees(EVENT_ID)).thenReturn(new EventAttendeeList(List.of(attendees)));
+    return stored;
+  }
+
+  /**
+   * Updates the stored event and asserts how the service is asked to do it.
+   *
+   * @param told whether the invited people are told
+   * @param location place given, or null
+   * @param start start given, or null
+   * @param end end given, or null
+   * @param everyDate whether the dates a series stores follow
+   */
+  private void updateAndVerifyTold(boolean told, String location, String start, String end, boolean everyDate) throws Exception {
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, location, start, end, null, null, null, null, null, null);
+    verify(agendaEventService, times(1)).updateEventFields(eq(EVENT_ID), any(), eq(everyDate), eq(told), eq(USER_IDENTITY_ID));
+  }
+
+  /**
+   * @param start start of the one date the service finds, whatever is asked
+   * @return the weekly series it belongs to
+   */
+  private Event stubSeriesDate(ZonedDateTime start) throws Exception {
+    Event series = buildEvent(EVENT_ID, CALENDAR_ID, start, start.plusHours(1), EventStatus.CONFIRMED);
+    series.setRecurrence(weekly(1, null));
+    when(agendaEventService.getEventById(eq(EVENT_ID), any(), eq(USER_IDENTITY_ID))).thenReturn(series);
+    Event date = buildEvent(0L, CALENDAR_ID, start, start.plusHours(1), EventStatus.CONFIRMED);
+    date.setOccurrence(new EventOccurrence(start, false, false));
+    when(agendaEventService.getEventOccurrence(eq(EVENT_ID), any(), any(), eq(USER_IDENTITY_ID))).thenReturn(date);
+    return series;
+  }
+
+  /**
+   * Gives a weekly repetition to a series already over, asserts whether it is
+   * told, and puts the series back.
+   *
+   * @param told whether the invited people are told
+   * @param stored the series
+   * @param location place given, or null
+   * @param until day its repetition ends on, or null
+   * @param count number of its dates, or null
+   */
+  private void assertRepetitionTells(boolean told, Event stored, String location, ZonedDateTime until, Integer count) throws Exception {
+    EventRecurrence recurrence = stored.getRecurrence();
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, location, null, null, "weekly", 1, until == null ? null : rfc(until), count, null, null);
+    verifySeriesUpdateTells(told);
+    stored.setRecurrence(recurrence);
+    stored.setLocation("Room");
+  }
+
+  private String dayCode(ZonedDateTime date) {
+    return date.getDayOfWeek().name().substring(0, 2);
+  }
+
+  private EventRecurrence monthly(int day) {
+    EventRecurrence recurrence = weekly(1, null);
+    recurrence.setFrequency(EventRecurrenceFrequency.MONTHLY);
+    recurrence.setByMonthDay(List.of(String.valueOf(day)));
+    return recurrence;
+  }
+
+  private String rfc(ZonedDateTime date) {
+    return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(date);
+  }
+
+  private EventAttendee attendee(long identityId) {
+    return new EventAttendee(0, identityId, EventAttendeeResponse.NEEDS_ACTION);
+  }
+
+  private EventRecurrence weekly(int interval, List<String> days) {
+    EventRecurrence recurrence = new EventRecurrence();
+    recurrence.setFrequency(EventRecurrenceFrequency.WEEKLY);
+    recurrence.setInterval(interval);
+    recurrence.setByDay(days);
+    return recurrence;
+  }
+
+  private void updateRepetition(String frequency, int interval) throws Exception {
+    Mockito.clearInvocations(agendaEventService);
+    tool.updateAgendaEvent(EVENT_ID, null, null, null, null, null, frequency, interval, null, null, null, null);
+  }
+
+  private void verifySeriesUpdateTells(boolean told) throws Exception {
+    verify(agendaEventService, times(1)).updateEvent(any(), any(), any(), any(), any(), any(), eq(told), eq(USER_IDENTITY_ID));
+  }
+
   @Test
   void updateAgendaEventNotFoundFails() throws Exception {
     when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
     when(agendaEventService.getEventById(eq(EVENT_ID), eq(ZoneOffset.UTC), eq(USER_IDENTITY_ID))).thenReturn(null);
     assertThrows(ObjectNotFoundException.class,
-                 () -> tool.updateAgendaEvent(EVENT_ID, "x", null, null, null, null, null, null, null, null, null));
+                 () -> tool.updateAgendaEvent(EVENT_ID, "x", null, null, null, null, null, null, null, null, null, null));
   }
 
   @Test
@@ -855,7 +1414,7 @@ class AgendaEventMcpToolTest {
                                                     null,
                                                     "2026-09-01T00:00:00Z",
                                                     null,
-                                                    null);
+                                                    null, null);
 
     assertNotNull(model);
     verify(agendaEventService,
@@ -1185,12 +1744,12 @@ class AgendaEventMcpToolTest {
     when(agendaEventService.getEventById(EVENT_ID)).thenReturn(event);
 
     scopeSpaceId = 12L;
-    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false).getConflicts());
+    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false, null).getConflicts());
     scopeSpaceId = null;
     scopeUnreadable = true;
-    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false).getConflicts());
+    assertNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false, null).getConflicts());
     scopeUnreadable = false;
-    assertNotNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false).getConflicts());
+    assertNotNull(tool.updateAgendaEvent(EVENT_ID, "Renewals", null, null, null, null, null, null, null, null, false, null).getConflicts());
   }
 
   /**

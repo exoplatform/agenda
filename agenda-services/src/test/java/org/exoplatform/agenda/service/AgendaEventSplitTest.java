@@ -1058,6 +1058,39 @@ public class AgendaEventSplitTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A split that begins the continuation on the next morning keeps the date
+   * customised after it, on its former day: only a change of the series itself
+   * matches its dates by their day.
+   *
+   * @throws Exception when a write fails
+   */
+  @Test
+  public void aSplitToTheNextMorningKeepsTheCustomisedDate() throws Exception {
+    Event event = seriesEvent(5, 0);
+    ZonedDateTime start = event.getStart().withHour(22).withZoneSameLocal(ZoneId.of("UTC"));
+    event.setTimeZoneId(start.getZone());
+    event.setStart(start);
+    event.setEnd(start.plusHours(1));
+    event.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    Event series = createEvent(event, id(testuser1Identity), testuser2Identity);
+    agendaEventAttendeeService.sendEventResponse(series.getId(),
+                                                 start.plusDays(21),
+                                                 id(testuser2Identity),
+                                                 EventAttendeeResponse.DECLINED,
+                                                 true);
+    long customisedId = agendaEventService.getExceptionalOccurrenceEvent(series.getId(), start.plusDays(21)).getId();
+
+    Event continuation = split(series, start.plusDays(7), testuser1Identity, edits -> {
+      edits.setStart(start.plusDays(7).plusHours(10));
+      edits.setEnd(start.plusDays(7).plusHours(11));
+    }, Collections.emptyList(), Collections.emptyList(), false, false);
+
+    Event customised = agendaEventService.getEventById(customisedId);
+    assertNotNull(customised);
+    assertEquals(continuation.getId(), customised.getParentId());
+  }
+
+  /**
    * The continuation keeps the series' reached mark when it keeps its dates
    * and its limit, so that a date already full is not reported reached
    * again; a new limit, or new dates, start with none.

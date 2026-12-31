@@ -1516,6 +1516,43 @@ public class AgendaEventCapacityWriteTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A date that follows its series from tomorrow morning to this evening is
+   * still to come before and after the save: it takes the limit the same save
+   * gives, never judged over at this morning's time.
+   *
+   * @throws Exception when a write fails
+   */
+  @Test
+  public void aDateThatFollowsItsSeriesToAnotherDayIsNotOver() throws Exception {
+    // A zone where it is noon now: 08:00 is over today there, 22:00 is not
+    ZonedDateTime nowUtc = ZonedDateTime.now(ZoneOffset.UTC);
+    ZoneId zone = ZoneOffset.ofHours(12 - nowUtc.getHour());
+    LocalDate today = nowUtc.withZoneSameInstant(zone).toLocalDate();
+    ZonedDateTime tomorrowMorning = today.plusDays(1).atTime(8, 0).atZone(zone);
+    Event event = newEventInstance(tomorrowMorning.minusDays(7), tomorrowMorning.minusDays(7).plusHours(1), false);
+    event.setTimeZoneId(zone);
+    event.getRecurrence().setFrequency(EventRecurrenceFrequency.WEEKLY);
+    event.getRecurrence().setUntil(null);
+    event.getRecurrence().setCount(4);
+    event.setCalendarId(spaceCalendar.getId());
+    event.setOpen(true);
+    event.setCapacity(3);
+    long seriesId = createEvent(event, id(testuser1Identity), testuser2Identity).getId();
+    long dateId = agendaEventService.saveEventExceptionalOccurrence(seriesId, tomorrowMorning).getId();
+    patch(dateId, "location", "Own room");
+
+    Event moved = agendaEventService.getEventById(seriesId);
+    ZonedDateTime thisEvening = today.atTime(22, 0).atZone(zone);
+    moved.setStart(thisEvening.minusDays(7));
+    moved.setEnd(thisEvening.minusDays(7).plusHours(1));
+    moved.setCapacity(5);
+    save(moved, false);
+
+    assertEquals(thisEvening.toInstant(), agendaEventService.getEventById(dateId).getStart().toInstant());
+    assertEquals(5, capacityOf(dateId));
+  }
+
+  /**
    * A date moved from a day over to a day still to come is over at its own
    * dates: it holds its floor.
    *

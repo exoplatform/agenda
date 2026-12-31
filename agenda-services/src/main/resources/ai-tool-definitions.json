@@ -166,7 +166,7 @@
     {
       "name": "update_agenda_event",
       "title": "Update an agenda event",
-      "description": "Patch / update an agenda event (only provided optional fields are updated). Returns the attendee conflict report for the event's window; in a run limited to a space, the conflict report is left out.",
+      "description": "Patch / update an agenda event (only provided optional fields are updated). When the start, the end, the repetition or the location changes, the other invited people are told of it; a new summary or description alone is told to nobody. Nobody is told when the event is over both before and after the change. For a recurring series, start and end are those of its FIRST date, not of the next one or of the one shown. A date of the series that was changed, answered or cancelled on its own is deleted when the changed series no longer has it, with another day or a later first date for example. When a changed or answered date would be lost, the call is refused and names those dates: tell the user, and call again with accept_lost_dates only if they accept. A date poll can't be moved: its proposed dates are changed in the agenda. Returns the attendee conflict report for the event's window; in a run limited to a space, the conflict report is left out.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -195,11 +195,11 @@
           },
           "recurrence_frequency": {
             "type": "string",
-            "description": "Optional recurrence frequency (DAILY/WEEKLY/MONTHLY/YEARLY); setting it turns the event into (or updates) a whole recurring series."
+            "description": "Optional recurrence frequency (DAILY/WEEKLY/MONTHLY/YEARLY); setting it turns the event into (or updates) a whole recurring series. Leave it out when the repetition does not change. When the frequency stays the same, an interval or an end that is not given is kept, and so are the days the series falls on: a new start moves the day of the first date only, and no day can be added or removed here, which is done in the agenda. With another frequency, the series only has what is given. An interval or an end is read only with a frequency: to change one of them alone, give the series' own frequency again."
           },
           "recurrence_interval": {
             "type": "integer",
-            "description": "Recurrence interval; defaults to 1 when a frequency is given."
+            "description": "Recurrence interval; when it is not given, a series that keeps its frequency keeps its interval, and any other one has 1."
           },
           "recurrence_until": {
             "type": "string",
@@ -207,11 +207,15 @@
           },
           "recurrence_count": {
             "type": "integer",
-            "description": "Optional number of occurrences; takes precedence over recurrence_until."
+            "description": "Optional number of occurrences; takes precedence over recurrence_until. Give -1, without recurrence_until, only when the user asks for a series without an end."
           },
           "fail_on_conflict": {
             "type": "boolean",
             "description": "When true, abort the update if any attendee known to be busy clashes with the (new) window. Default false: update anyway and return the conflicts block; in a run limited to a space, the conflict report is left out and this argument can only be false. The conflicts block only covers attendees whose calendar the current user may read; the others are listed under not_disclosed and were not checked, so all_available means 'no clash was found', not 'everyone is free'."
+          },
+          "accept_lost_dates": {
+            "type": "boolean",
+            "description": "True only when the user was told which changed or answered dates of the series would be lost, and accepted it. Default false: such a change is refused. In a run limited to a space, this argument can only be false."
           }
         },
         "required": [
@@ -239,7 +243,8 @@
           "recurrence_count"
         ],
         "false_only_args": [
-          "fail_on_conflict"
+          "fail_on_conflict",
+          "accept_lost_dates"
         ],
         "space_role": "editor"
       },
@@ -329,7 +334,7 @@
     {
       "name": "cancel_agenda_event",
       "title": "Cancel an agenda event",
-      "description": "Cancel an agenda event. Without occurrence_id the whole event is declined for the current user. With occurrence_id, ONLY that single occurrence of a recurring series is removed; occurrences before AND after that date are kept.",
+      "description": "Cancel an agenda event. Without occurrence_id the whole event is declined for the current user. With occurrence_id, ONLY that single occurrence of a recurring series is removed; occurrences before AND after that date are kept, and the other invited people are told that this date is cancelled, unless it is already over.",
       "input_schema": {
         "type": "object",
         "properties": {

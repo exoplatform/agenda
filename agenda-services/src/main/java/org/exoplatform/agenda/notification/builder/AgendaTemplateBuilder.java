@@ -174,7 +174,10 @@ public class AgendaTemplateBuilder extends AbstractTemplateBuilder {
       // mobile-push and web notifications never hand a file to a calendar
       // application anyway — MessageInfo carries its attachments only into the
       // mail Message.
-      if (shouldAttachIcsFile(event, identityId, agendaUserSettings)) {
+      // A cancellation carries none: the file publishes a meeting, and opening
+      // it would add the cancelled one to the recipient's calendar
+      if (!AgendaEventModificationType.DELETED.name().equals(eventModificationType)
+          && shouldAttachIcsFile(event, identityId, agendaUserSettings)) {
         Attachment attachment = new Attachment();
         byte[] icsFileBytes = generateIcsFile(notification.getValueOwnerParameter("eventId"),
                                          ownerId,
