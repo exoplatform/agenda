@@ -195,7 +195,7 @@
           },
           "recurrence_frequency": {
             "type": "string",
-            "description": "Optional recurrence frequency (DAILY/WEEKLY/MONTHLY/YEARLY); setting it turns the event into (or updates) a whole recurring series. Leave it out when the repetition does not change. When the frequency stays the same, an interval or an end that is not given is kept, and so are the days the series falls on: a new start moves the day of the first date only, and no day can be added or removed here, which is done in the agenda. With another frequency, the series only has what is given."
+            "description": "Optional recurrence frequency (DAILY/WEEKLY/MONTHLY/YEARLY); setting it turns the event into (or updates) a whole recurring series. Leave it out when the repetition does not change. When the frequency stays the same, an interval or an end that is not given is kept, and so are the days the series falls on: a new start moves the day of the first date only, and no day can be added or removed here, which is done in the agenda. With another frequency, the series only has what is given. An interval or an end is read only with a frequency: to change one of them alone, give the series' own frequency again."
           },
           "recurrence_interval": {
             "type": "integer",

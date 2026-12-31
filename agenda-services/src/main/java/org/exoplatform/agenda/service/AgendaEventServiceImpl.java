@@ -312,9 +312,9 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                               .filter(row -> row.getStatus() != EventStatus.CANCELLED
                                                                   && row.getOccurrence() != null
                                                                   && row.getOccurrence().getId() != null
-                                                                  && !seriesStillProducesOccurrence(series,
-                                                                                                    changed,
-                                                                                                    row.getOccurrence().getId()))
+                                                                  && getDateStillProduced(series,
+                                                                                          changed,
+                                                                                          row.getOccurrence().getId()) == null)
                                                               .toList();
     if (dropped.isEmpty()) {
       return dropped;
@@ -1083,7 +1083,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       }
       Event occurrenceBeforeMerge = occurrence.clone();
       ZonedDateTime occurrenceId = occurrence.getOccurrence().getId();
-      if (datesOrRuleChanged && !seriesStillProducesOccurrence(storedSeries, updatedSeries, occurrenceId)) {
+      ZonedDateTime keptId = datesOrRuleChanged ? getDateStillProduced(storedSeries, updatedSeries, occurrenceId) : occurrenceId;
+      if (keptId == null) {
         // The one case where a date individually modified is dropped, and it
         // takes its attendees, their answers, its conferences and its reminders
         // with it: said here rather than left silent
@@ -1108,8 +1109,10 @@ public class AgendaEventServiceImpl implements AgendaEventService {
         continue;
       }
       // Structural, never a customisation: an occurrence lives in the calendar
-      // of its series
+      // of its series, under an identifier by which the list takes its day out
+      // of the series
       occurrence.setCalendarId(updatedSeries.getCalendarId());
+      occurrence.getOccurrence().setId(keptId);
       occurrence.setSummary(mergeOccurrenceProperty(occurrence.getSummary(),
                                                     storedSeries.getSummary(),
                                                     updatedSeries.getSummary()));
@@ -1159,7 +1162,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       // no comparison: an occurrence that was moved keeps its own dates, one
       // that was not follows the series' time and duration on its own day
       if (!occurrence.getOccurrence().isDatesModified()) {
-        anchorOccurrenceDatesOnSeries(updatedSeries, occurrence, occurrenceId);
+        anchorOccurrenceDatesOnSeries(updatedSeries, occurrence, keptId);
       }
       boolean datesMoved = !isSameInstant(occurrenceBeforeMerge.getStart(), occurrence.getStart());
       Event storedOccurrence = occurrence;
@@ -1594,7 +1597,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * @param storedSeries the series before the change
    * @param updatedSeries the series after the change
    * @return whether the dates the change keeps are to be checked against the
-   *         new recurrence (seriesStillProducesOccurrence)
+   *         new recurrence (getDateStillProduced)
    */
   private boolean datesOrRuleChanged(Event storedSeries, Event updatedSeries) {
     return !sameRecurrenceRule(storedSeries, updatedSeries)
@@ -1603,59 +1606,75 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   }
 
   /**
-   * Whether the recurrence of the series still produces the date of a stored
-   * occurrence. Deleting a row is the consequence of answering no, so the match
-   * is the <strong>same predicate</strong> that decides elsewhere whether a row
-   * is recognised as the exception of a date, but for a series moved to another
-   * day: from an evening to the next morning, less than twelve hours later or
-   * on the same UTC day, that predicate would keep a row on its former day. The
-   * day in the series' zone then decides ({@link #isMovedToAnotherDay}).
+   * The date of a stored occurrence in the recurrence of the series as it is
+   * being saved. Deleting a row is the consequence of finding none. A row is
+   * the exception of the date of its day in the series' zone, where the days
+   * can be compared ({@link #areDaysComparable}). The list
+   * ({@link #isSameOccurrenceDate}) may not recognise that date, or may take
+   * another one for it, too, and the row then takes the identifier of that
+   * date. A row whose day has no date is left to the rule of the list, but in a
+   * series moved to another day, where that rule would keep it on its former
+   * day.
    *
    * @param storedSeries the series before the change
    * @param series the series as it is being saved
    * @param occurrenceId the date of the stored occurrence
-   * @return false when the new recurrence no longer produces that day
+   * @return the identifier the row keeps or takes; null when the new recurrence
+   *         no longer produces that date
    */
-  private boolean seriesStillProducesOccurrence(Event storedSeries, Event series, ZonedDateTime occurrenceId) {
+  private ZonedDateTime getDateStillProduced(Event storedSeries, Event series, ZonedDateTime occurrenceId) {
     if (series.getRecurrence() == null) {
-      return false;
+      return null;
     }
     LocalDate occurrenceDate = occurrenceId.withZoneSameInstant(ZoneOffset.UTC).toLocalDate();
     // No limit: the three-day window bounds the expansion per frequency, not
     // absolutely — three dates for a daily rule, 72 for an hourly one — and a
     // cap sized for the first would silently answer no for the second, whose
-    // dates all fall on the first day. Answering no deletes a row, so the cap
+    // dates all fall on the first day. Finding none deletes a row, so the cap
     // is the more expensive mistake of the two
     List<Event> occurrences = Utils.getOccurrences(series, occurrenceDate.minusDays(1), occurrenceDate.plusDays(1), 0);
-    boolean moved = isMovedToAnotherDay(storedSeries, series);
-    return occurrences != null && occurrences.stream().anyMatch(occurrence -> {
-      EventOccurrence computed = occurrence.getOccurrence();
-      return computed != null && computed.getId() != null
-          && (moved ? Utils.isSameSeriesDate(series, computed.getId(), occurrenceId)
-                    : isSameOccurrenceDate(computed.getId(), occurrenceId));
-    });
+    if (occurrences == null) {
+      return null;
+    }
+    List<ZonedDateTime> computedIds = occurrences.stream()
+                                                 .map(Event::getOccurrence)
+                                                 .filter(computed -> computed != null && computed.getId() != null)
+                                                 .map(EventOccurrence::getId)
+                                                 .toList();
+    List<ZonedDateTime> listedWith = computedIds.stream().filter(id -> isSameOccurrenceDate(id, occurrenceId)).toList();
+    if (areDaysComparable(storedSeries, series)) {
+      ZonedDateTime dateOfDay = computedIds.stream()
+                                           .filter(id -> Utils.isSameSeriesDate(series, id, occurrenceId))
+                                           .findFirst()
+                                           .orElse(null);
+      if (dateOfDay != null) {
+        return listedWith.equals(List.of(dateOfDay)) ? occurrenceId : dateOfDay;
+      }
+      if (!Utils.isSameSeriesDate(series, storedSeries.getStart(), series.getStart())) {
+        return null;
+      }
+    }
+    return listedWith.isEmpty() ? null : occurrenceId;
   }
 
   /**
-   * Whether a change moves the first date of a series to another day of its
-   * zone, by which its dates are then told apart. Any other change is left to
-   * {@link #isSameOccurrenceDate}, so that it keeps the dates it kept: another
-   * hour of the same day, and what would have the stored dates read otherwise
-   * than they were written, a change of zone, whole days, or several dates a
-   * day. A split and a move of dates are left to it too: the other series
-   * begins on another day without its dates moving.
+   * Whether the dates of a series, before and after a change, are told apart by
+   * their day in its zone. Not where a stored date would be read on another day
+   * than it was written for: a change of zone, whole days, or several dates a
+   * day. Nor for a split and a move of dates, where the other series begins on
+   * another day without its dates moving.
    *
    * @param storedSeries the series before the change
    * @param series the series as it is being saved
-   * @return true when its dates fall on other days
+   * @return true when a stored date is the one of its day
    */
-  private boolean isMovedToAnotherDay(Event storedSeries, Event series) {
+  private boolean areDaysComparable(Event storedSeries, Event series) {
     return storedSeries.getId() == series.getId()
         && !storedSeries.isAllDay()
         && !series.isAllDay()
         && Objects.equals(storedSeries.getTimeZoneId(), series.getTimeZoneId())
-        && !Utils.hasSeveralDatesADay(series.getRecurrence())
-        && !Utils.getSeriesDate(storedSeries, storedSeries.getStart()).isEqual(Utils.getSeriesDate(series, series.getStart()));
+        && !Utils.hasSeveralDatesADay(storedSeries.getRecurrence())
+        && !Utils.hasSeveralDatesADay(series.getRecurrence());
   }
 
   /**
@@ -4086,7 +4105,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     boolean datesOrRuleChanged = datesOrRuleChanged(storedRow, written);
     if (datesReached.stream().anyMatch(date -> {
       if (date.getOccurrence() == null || date.getOccurrence().getId() == null
-          || datesOrRuleChanged && !seriesStillProducesOccurrence(storedRow, rowToWrite, date.getOccurrence().getId())) {
+          || datesOrRuleChanged && getDateStillProduced(storedRow, rowToWrite, date.getOccurrence().getId()) == null) {
         return false;
       }
       Event merged = date.clone();
