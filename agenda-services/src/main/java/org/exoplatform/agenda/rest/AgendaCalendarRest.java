@@ -16,11 +16,15 @@
 */
 package org.exoplatform.agenda.rest;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.List;
 import java.util.stream.Collectors;
 
 import javax.annotation.security.RolesAllowed;
 import javax.ws.rs.*;
+import javax.ws.rs.core.CacheControl;
+import javax.ws.rs.core.EntityTag;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.Response.Status;
@@ -31,6 +35,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.rest.model.CalendarEntity;
 import org.exoplatform.agenda.rest.model.CalendarList;
@@ -40,6 +45,7 @@ import org.exoplatform.agenda.util.RestUtils;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
+import org.exoplatform.services.rest.impl.provider.JsonEntityProvider;
 import org.exoplatform.services.rest.resource.ResourceContainer;
 import org.exoplatform.social.core.manager.IdentityManager;
 
@@ -69,6 +75,7 @@ public class AgendaCalendarRest implements ResourceContainer {
       method = "GET"
   )
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+      @ApiResponse(responseCode = "304", description = "The answer the client holds is still the current one"),
       @ApiResponse(responseCode = "401", description = "Unauthorized operation"),
       @ApiResponse(responseCode = "500", description = "Internal server error"), })
   public Response list(
@@ -89,7 +96,10 @@ public class AgendaCalendarRest implements ResourceContainer {
                        @QueryParam(
                          "limit"
                        )
-                       int limit) {
+                       int limit,
+                       @Parameter(description = "Entity tag of the answer the client holds")
+                       @HeaderParam("If-None-Match")
+                       String ifNoneMatch) {
     if (offset < 0) {
       return Response.status(Status.BAD_REQUEST).entity("Offset must be 0 or positive").build();
     }
@@ -132,7 +142,7 @@ public class AgendaCalendarRest implements ResourceContainer {
                                                        .collect(Collectors.toList());
       calendarList.setCalendars(calendarEntities);
 
-      return Response.ok(calendarList).build();
+      return buildRevalidatedResponse(calendarList, ifNoneMatch);
     } catch (IllegalAccessException e) {
       LOG.warn("User '{}' attempts to access not authorized calendar with owner Ids '{}'", currentUser, ownerIds, e);
       return Response.status(Status.UNAUTHORIZED).entity(e.getMessage()).build();
@@ -317,6 +327,43 @@ public class AgendaCalendarRest implements ResourceContainer {
       LOG.warn("Error deleting a calendar", e);
       return Response.serverError().entity(e.getMessage()).build();
     }
+  }
+
+  /**
+   * Answers with the JSON of the entity under a tag of its content, and without
+   * a body to the client which already holds it. The reader's rights and
+   * language change the content, hence its tag: the client revalidates at each
+   * request.
+   *
+   * @param entity answer of the request
+   * @param ifNoneMatch value of the {@code If-None-Match} header, if any
+   * @return the 200 with the JSON, or the 304 without it
+   * @throws IOException when the entity can't be written
+   */
+  private Response buildRevalidatedResponse(Object entity, String ifNoneMatch) throws IOException {
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    // The writer of the REST engine, hence the bytes it sends for the entity
+    new JsonEntityProvider().writeTo(entity,
+                                     entity.getClass(),
+                                     entity.getClass(),
+                                     null,
+                                     MediaType.APPLICATION_JSON_TYPE,
+                                     null,
+                                     output);
+    byte[] body = output.toByteArray();
+    // Weak: a proxy compresses the answer, hence not the same bytes
+    EntityTag entityTag = new EntityTag(DigestUtils.sha256Hex(body), true);
+    CacheControl cacheControl = new CacheControl();
+    cacheControl.setPrivate(true);
+    cacheControl.setNoCache(true);
+    // A proxy goes on compressing the answer
+    cacheControl.setNoTransform(false);
+    // Found in a list, and also with the suffix a proxy's compression appends
+    // to it ("<hash>-gzip", "<hash>-br"): no closing quote is expected
+    boolean heldByClient = ifNoneMatch != null && ifNoneMatch.contains('"' + entityTag.getValue());
+    Response.ResponseBuilder response = heldByClient ? Response.notModified()
+                                                     : Response.ok(body, MediaType.APPLICATION_JSON_TYPE);
+    return response.tag(entityTag).cacheControl(cacheControl).build();
   }
 
 }
