@@ -19,6 +19,7 @@ package org.exoplatform.agenda.storage.cached;
 import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import org.exoplatform.agenda.dao.*;
 import org.exoplatform.agenda.model.Event;
@@ -79,6 +80,13 @@ public class CachedAgendaEventStorage extends AgendaEventStorage {
   public List<Event> getExceptionalOccurrences(long parentRecurrentEventId) {
     List<Event> exceptionalOccurrences = super.getExceptionalOccurrences(parentRecurrentEventId);
     exceptionalOccurrences.forEach(exceptionalOccurrence -> DecideContext.recordEvent(exceptionalOccurrence.getId()));
+    return exceptionalOccurrences;
+  }
+
+  @Override
+  public Map<Long, List<Event>> getExceptionalOccurrencesOfSeries(Collection<Long> parentRecurrentEventIds) {
+    Map<Long, List<Event>> exceptionalOccurrences = super.getExceptionalOccurrencesOfSeries(parentRecurrentEventIds);
+    exceptionalOccurrences.values().forEach(rows -> rows.forEach(row -> DecideContext.recordEvent(row.getId())));
     return exceptionalOccurrences;
   }
 

@@ -57,8 +57,8 @@ import static org.exoplatform.agenda.util.Utils.EVENT_METADATA_KEY;
 public class AgendaEventServiceImpl implements AgendaEventService {
 
   /**
-   * How many dates of a series a search reads that its reader may not see,
-   * before it leaves the series out.
+   * How many dates its reader may not see a search passes over, all its series
+   * together. Past it, a series whose next date is refused is left out.
    */
   private static final int MAX_REFUSED_DATES = 20;
 
@@ -189,19 +189,47 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       return null;
     }
     Event exceptionalOccurrenceEvent = agendaEventStorage.findExceptionalOccurrence(recurrentEvent, occurrenceId);
+    return readOccurrence(recurrentEvent,
+                          exceptionalOccurrenceEvent,
+                          occurrenceId,
+                          timeZone,
+                          userIdentityId,
+                          eventId -> attendeeService.isEventAttendee(eventId, userIdentityId));
+  }
+
+  /**
+   * Reads one date of a series as a user may see it.
+   *
+   * @param recurrentEvent the series, as stored
+   * @param exceptionalOccurrenceEvent the row of the date, null when it has
+   *          none; it becomes the date returned
+   * @param occurrenceId the date's occurrence id
+   * @param timeZone the time zone the date is read in
+   * @param userIdentityId {@link Identity} identifier of the user
+   * @param isInvitee whether the user is invited to an event, by its id
+   * @return the date, masked when the user may only see it as busy time; null
+   *         when the series doesn't give it
+   * @throws IllegalAccessException when the user may not see that date
+   */
+  private Event readOccurrence(Event recurrentEvent,
+                               Event exceptionalOccurrenceEvent,
+                               ZonedDateTime occurrenceId,
+                               ZoneId timeZone,
+                               long userIdentityId,
+                               LongPredicate isInvitee) throws IllegalAccessException {
     // Access is read on the event actually served, before anything else is
     // computed: a stored exceptional occurrence through its own row (its own
     // attendee list), a computed occurrence through the parent it inherits
     // everything from. The same access masks what is served below.
     Event servedEvent = exceptionalOccurrenceEvent == null ? recurrentEvent : exceptionalOccurrenceEvent;
-    EventAccess access = getEventAccess(servedEvent, userIdentityId);
+    EventAccess access = getEventAccess(servedEvent, userIdentityId, isInvitee);
     if (access == EventAccess.NONE) {
       throw new IllegalAccessException("User with identity id " + userIdentityId + " is not allowed to access event with id "
           + servedEvent.getId());
     }
 
     if (recurrentEvent.getRecurrence() == null) {
-      throw new IllegalStateException("Event with id " + parentEventId + " is not a recurrent event");
+      throw new IllegalStateException("Event with id " + recurrentEvent.getId() + " is not a recurrent event");
     }
 
     Event event = null;
@@ -251,8 +279,8 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     if (event != null) {
       adjustEventDatesForRead(event, timeZone);
-      boolean isEventAttendee = attendeeService.isEventAttendee(getEventIdOrParentId(event), userIdentityId);
-      event.setAcl(permissionOf(event, userIdentityId, isEventAttendee));
+      boolean isEventAttendee = isInvitee.test(getEventIdOrParentId(event));
+      event.setAcl(permissionOf(event, userIdentityId, isEventAttendee, isInvitee));
       event = maskForAccess(event, access);
     }
     return event;
@@ -3463,6 +3491,19 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    */
   @Override
   public EventAccess getEventAccess(Event event, long identityId) {
+    return getEventAccess(event, identityId, eventId -> attendeeService.isEventAttendee(eventId, identityId));
+  }
+
+  /**
+   * {@link #getEventAccess(Event, long)}, with the invitee decision given by
+   * the caller.
+   *
+   * @param event the event, as stored
+   * @param identityId {@link Identity} identifier of the reader
+   * @param isInvitee whether the reader is invited to an event, by its id
+   * @return the access of the reader to the event
+   */
+  private EventAccess getEventAccess(Event event, long identityId, LongPredicate isInvitee) {
     long calendarId = event.getCalendarId();
     Calendar calendar = agendaCalendarService.getCalendarById(calendarId);
     if (calendar == null || calendar.isDeleted()) {
@@ -3479,7 +3520,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
     if (Utils.canAccessEventCalendar(identityManager, spaceService, calendar, identityId)) {
       return EventAccess.FULL;
     }
-    if (attendeeService.isEventAttendee(getEventIdOrParentId(event), identityId)) {
+    if (isInvitee.test(getEventIdOrParentId(event))) {
       return EventAccess.FULL;
     }
     if (user) {
@@ -4381,7 +4422,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
 
     List<EventSearchResult> found = agendaSearchConnector.search(filter);
     List<EventSearchResult> results = new ArrayList<>();
-    showNextDates(found, filter, results);
+    int refusedDates = showNextDates(found, filter, results, 0);
     // A page shorter than its limit reads as the last one: the first page is
     // completed for the series left out of it, from whole pages of the index,
     // since several in a row may be left out too
@@ -4398,7 +4439,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
                                                                  filter.getLimit());
       next.setSharedCalendarIds(sharedCalendarIds);
       found = agendaSearchConnector.search(next);
-      showNextDates(found, filter, results);
+      refusedDates = showNextDates(found, filter, results, refusedDates);
       offset += filter.getLimit();
       lastPage = found.size() < filter.getLimit();
     }
@@ -4408,23 +4449,75 @@ public class AgendaEventServiceImpl implements AgendaEventService {
   /**
    * Adds what the index found to the results, as their reader may see it, each
    * series at its next date, without the series that have none to show nor a
-   * meeting already there. Stops at the search's limit: what follows isn't read.
+   * meeting already there. Stops at the search's limit. The stored dates of all
+   * the series are read at once, and so are the attendees of the dates looked
+   * at first; the access to each date shown is decided on that date.
    *
    * @param found what the index found
    * @param filter the search
    * @param results the results so far, which get the new ones
+   * @param refusedDates how many dates its reader may not see the search passed
+   *          over so far
+   * @return how many it passed over once these are added
    */
-  private void showNextDates(List<EventSearchResult> found, AgendaEventSearchFilter filter, List<EventSearchResult> results) {
+  private int showNextDates(List<EventSearchResult> found,
+                            AgendaEventSearchFilter filter,
+                            List<EventSearchResult> results,
+                            int refusedDates) {
     Set<Long> shownIds = results.stream().map(EventSearchResult::getId).collect(Collectors.toSet());
+    Map<Long, NextDate> nextDates = readNextDates(found.stream()
+                                                       .filter(hit -> hit.isRecurrent() && !shownIds.contains(hit.getId()))
+                                                       .map(EventSearchResult::getId)
+                                                       .distinct()
+                                                       .toList());
+    // The access to a hit of a shared calendar is read too, to mask it
+    List<Long> readIds = Stream.concat(nextDates.values().stream().flatMap(NextDate::readIds),
+                                       found.stream()
+                                            .filter(hit -> filter.getSharedCalendarIds().contains(hit.getCalendarId()))
+                                            .map(EventSearchResult::getId))
+                               .distinct()
+                               .toList();
+    Map<Long, EventAttendeeList> readAttendees = new HashMap<>(attendeeService.getEventAttendeesByEventIds(readIds));
+    // A date looked at after a refused one is read alone: few are, by the limit
+    LongPredicate isInvitee = eventId -> Utils.isEventAttendee(identityManager,
+                                                               spaceService,
+                                                               filter.getCurrentUserId(),
+                                                               readAttendees.computeIfAbsent(eventId,
+                                                                                             attendeeService::getEventAttendees));
     for (EventSearchResult hit : found) {
       if (filter.getLimit() > 0 && results.size() >= filter.getLimit()) {
-        return;
+        break;
       }
-      EventSearchResult event = maskSearchResult(hit, filter.getSharedCalendarIds(), filter.getCurrentUserId());
-      if (!shownIds.contains(event.getId()) && (!event.isRecurrent() || showNextDate(event, filter))) {
+      if (!shownIds.add(hit.getId())) {
+        continue;
+      }
+      EventSearchResult event = maskSearchResult(hit, filter.getSharedCalendarIds(), filter.getCurrentUserId(), isInvitee);
+      NextDate nextDate = nextDates.get(event.getId());
+      boolean shown = nextDate == null || showNextDate(event, nextDate, filter, isInvitee, MAX_REFUSED_DATES - refusedDates);
+      if (shown) {
         results.add(event);
       }
+      refusedDates += nextDate == null ? 0 : nextDate.getRefused();
     }
+    return refusedDates;
+  }
+
+  /**
+   * @param seriesIds the series a search found
+   * @return the next date of each, by the series' id, those that are no longer
+   *         series left out
+   */
+  private Map<Long, NextDate> readNextDates(List<Long> seriesIds) {
+    Map<Long, List<Event>> rows = agendaEventStorage.getExceptionalOccurrencesOfSeries(seriesIds);
+    ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
+    Map<Long, NextDate> nextDates = new HashMap<>();
+    for (Long seriesId : seriesIds) {
+      Event series = agendaEventStorage.getEventById(seriesId);
+      if (series != null && series.getRecurrence() != null) {
+        nextDates.put(seriesId, new NextDate(series, rows.getOrDefault(seriesId, List.of()), now));
+      }
+    }
+    return nextDates;
   }
 
   /**
@@ -4434,33 +4527,33 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    *
    * @param result the series found, whose dates and texts become those of the
    *          date
+   * @param next the next date of the series, moved past the refused ones
    * @param filter the search: its reader, their time zone, and the spaces it
    *          is restricted to, whose calendars the date must be in too
+   * @param isInvitee whether the reader is invited to an event, by its id
+   * @param refusedLeft how many more refused dates the search may pass over
    * @return false when the reader has no date to see: every one is cancelled,
-   *         or the first {@link #MAX_REFUSED_DATES} looked at are not theirs
+   *         or the ones looked at are not theirs
    */
-  private boolean showNextDate(EventSearchResult result, AgendaEventSearchFilter filter) {
-    Event series = agendaEventStorage.getEventById(result.getId());
-    if (series == null || series.getRecurrence() == null) {
-      return true;
-    }
-    List<Event> rows = new ArrayList<>(agendaEventStorage.getExceptionalOccurrences(series.getId()));
-    ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
-    for (int refused = 0; refused < MAX_REFUSED_DATES; refused++) {
-      ZonedDateTime occurrenceId = new SeriesDates(series, () -> rows, now).readDate();
-      if (occurrenceId == null) {
-        return true;
-      }
-      Event row = rows.stream()
-                      .filter(dateRow -> Utils.isSameSeriesDate(series, occurrenceId, dateRow.getOccurrence().getId()))
-                      .min(Comparator.comparing(Event::getId))
-                      .orElse(null);
+  private boolean showNextDate(EventSearchResult result,
+                               NextDate next,
+                               AgendaEventSearchFilter filter,
+                               LongPredicate isInvitee,
+                               int refusedLeft) {
+    Event series = next.getSeries();
+    while (next.getOccurrenceId() != null) {
+      Event row = next.getRow();
       if (row != null && row.getStatus() == EventStatus.CANCELLED) {
         return false;
       }
       if (row == null || row.getCalendarId() == series.getCalendarId() || isInSearchedSpaces(row, filter)) {
         try {
-          Event date = getEventOccurrence(series.getId(), occurrenceId, filter.getUserTimeZone(), filter.getCurrentUserId());
+          Event date = readOccurrence(series,
+                                      row,
+                                      next.getOccurrenceId(),
+                                      filter.getUserTimeZone(),
+                                      filter.getCurrentUserId(),
+                                      isInvitee);
           if (date != null) {
             showDate(result, series, date);
           }
@@ -4472,10 +4565,13 @@ public class AgendaEventServiceImpl implements AgendaEventService {
         }
       }
       // The reader was taken out of that date, or it is in another space than
-      // the ones searched: passed over as a cancelled one
-      row.setStatus(EventStatus.CANCELLED);
+      // the ones searched
+      if (next.getRefused() >= refusedLeft) {
+        return false;
+      }
+      next.passOver();
     }
-    return false;
+    return true;
   }
 
   /**
@@ -4970,9 +5066,13 @@ public class AgendaEventServiceImpl implements AgendaEventService {
    * @param result the hit as the index answered it
    * @param sharedCalendarIds the calendars shared with the reader
    * @param userIdentityId identity identifier of the reader
+   * @param isInvitee whether the reader is invited to an event, by its id
    * @return the same hit, masked when it must be
    */
-  private EventSearchResult maskSearchResult(EventSearchResult result, List<Long> sharedCalendarIds, long userIdentityId) {
+  private EventSearchResult maskSearchResult(EventSearchResult result,
+                                             List<Long> sharedCalendarIds,
+                                             long userIdentityId,
+                                             LongPredicate isInvitee) {
     if (result == null || !sharedCalendarIds.contains(result.getCalendarId())) {
       return result;
     }
@@ -4981,7 +5081,7 @@ public class AgendaEventServiceImpl implements AgendaEventService {
       return result;
     }
     result.setVisibility(stored.getVisibility());
-    if (maskForAccess(result, getEventAccess(stored, userIdentityId)).isMasked()) {
+    if (maskForAccess(result, getEventAccess(stored, userIdentityId, isInvitee)).isMasked()) {
       result.setExcerpts(Collections.emptyList());
     }
     return result;

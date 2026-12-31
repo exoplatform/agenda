@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -463,6 +464,41 @@ class AgendaCalendarSharingAclTest {
   }
 
   /**
+   * Of two private events of the shared calendar, the sharee reads in full the
+   * one they are invited to, and the other as busy time. Who is invited is read
+   * once for both.
+   * Mutants: the invitation not asked; the invitation read per hit.
+   */
+  @Test
+  void aSearchReadsOnceWhoIsInvitedToTheHitsOfASharedCalendar() {
+    long invitedTo = 901L;
+    when(eventStorage.getEventById(invitedTo)).thenAnswer(invocation -> {
+      Event event = event();
+      event.setId(invitedTo);
+      return event;
+    });
+    when(attendeeService.getEventAttendeesByEventIds(List.of(EVENT, invitedTo)))
+                                                                                .thenReturn(Map.of(EVENT,
+                                                                                                   EventAttendeeList.EMPTY_ATTENDEE_LIST,
+                                                                                                   invitedTo,
+                                                                                                   invitation(invitedTo, ALICE)));
+    EventSearchResult second = hit();
+    second.setId(invitedTo);
+    when(searchConnector.search(any())).thenReturn(List.of(hit(), second));
+    clearInvocations(attendeeService);
+
+    List<EventSearchResult> found = eventService.search(new AgendaEventSearchFilter(ALICE, ZoneOffset.UTC, "dent", null, null, null, 0, 10));
+
+    assertTrue(found.get(0).isMasked());
+    assertNull(found.get(0).getSummary());
+    assertFalse(found.get(1).isMasked());
+    assertEquals("Dentist", found.get(1).getSummary());
+    verify(attendeeService).getEventAttendeesByEventIds(any());
+    verify(attendeeService, never()).getEventAttendees(anyLong());
+    verify(attendeeService, never()).isEventAttendee(anyLong(), anyLong());
+  }
+
+  /**
    * A series the sharee reads in full, whose next date alone is private, is
    * found as busy time on that date: neither the date's title nor the words
    * that matched are told. The owner reads the date's own title.
@@ -546,8 +582,9 @@ class AgendaCalendarSharingAclTest {
    * @param dateVisibility the visibility of that date alone
    */
   private void theIndexFindsTheSeriesAt(ZonedDateTime start, EventVisibility dateVisibility) {
-    when(eventStorage.getExceptionalOccurrences(SERIES)).thenAnswer(invocation -> List.of(renamedDate(start, dateVisibility)));
-    when(eventStorage.findExceptionalOccurrence(any(), any())).thenAnswer(invocation -> renamedDate(start, dateVisibility));
+    when(eventStorage.getExceptionalOccurrencesOfSeries(List.of(SERIES))).thenAnswer(invocation -> Map.of(SERIES,
+                                                                                                          List.of(renamedDate(start,
+                                                                                                                              dateVisibility))));
     when(searchConnector.search(any())).thenAnswer(invocation -> {
       EventSearchResult hit = hit();
       hit.setId(SERIES);

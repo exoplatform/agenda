@@ -625,6 +625,21 @@ public class EventDAO extends GenericDAOJPAImpl<EventEntity, Long> {
   }
 
   /**
+   * Reads the exceptional occurrences of several recurrent events in one
+   * statement, ordered by start date, with their recurrence fetched.
+   *
+   * @param parentRecurrentEventIds parent recurrent events technical
+   *          identifiers, not empty
+   * @return {@link List} of their exceptional occurrence rows
+   */
+  public List<EventEntity> getExceptionalOccurrencesOfSeries(Collection<Long> parentRecurrentEventIds) {
+    TypedQuery<EventEntity> query = getEntityManager().createNamedQuery("AgendaEvent.getExceptionalOccurrencesOfSeries",
+                                                                        EventEntity.class);
+    query.setParameter("parentEventIds", parentRecurrentEventIds);
+    return query.getResultList();
+  }
+
+  /**
    * Locks an event row with a pessimistic write lock ({@code SELECT … FOR
    * UPDATE}), held until the current transaction ends. It requires an active
    * transaction, and every lock of the transaction must come before its first

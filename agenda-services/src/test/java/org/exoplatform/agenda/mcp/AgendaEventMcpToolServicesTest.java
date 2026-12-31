@@ -2057,6 +2057,119 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
+   * A search reads the stored dates of all the series it found in one
+   * statement, and the attendees of the dates it shows in another.
+   * Mutants: the stored dates read per series; the attendees read per series.
+   *
+   * @throws Exception when an event can't be created or stored
+   */
+  @Test
+  public void aSearchReadsTheDatesOfItsSeriesAtOnce() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    List<EventSearchResult> index = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      Event series = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity, testuser2Identity);
+      agendaEventService.saveEventExceptionalOccurrence(series.getId(), occurrenceIds(series.getId()).get(0));
+      index.add(hit(series));
+    }
+
+    AgendaEventSearchFilter filter = filterOf(Long.parseLong(testuser1Identity.getId()), null, 10);
+    when(searchConnector.search(any())).thenReturn(index);
+    restartTransaction();
+    searchingEventService.search(filter);
+    restartTransaction();
+    RecordingStatementInspector.start();
+    List<EventSearchResult> found = searchingEventService.search(filter);
+    List<String> statements = RecordingStatementInspector.stop().stream().map(statement -> statement.sql().toUpperCase()).toList();
+
+    assertEquals(4, found.size());
+    assertEquals(statements.toString(), 2, statements.size());
+    assertEquals(1, statements.stream().filter(sql -> sql.contains("EXO_AGENDA_ATTENDEE ")).count());
+  }
+
+  /**
+   * The dates its reader may not see are counted for the whole search: past
+   * the limit, a series whose next date is refused is left out, and one whose
+   * next date is the reader's is still shown.
+   * Mutants: the limit counted per series, or per page of the index; the limit
+   * ending the search; a series the index gives twice counted twice.
+   *
+   * @throws Exception when an event can't be created, stored or changed
+   */
+  @Test
+  public void aSearchPassesALimitedNumberOfRefusedDates() throws Exception {
+    long readerId = Long.parseLong(testuser5Identity.getId());
+    ZonedDateTime start = ZonedDateTime.now(ZoneOffset.UTC).plusDays(40).withHour(9).withMinute(0).withSecond(0).withNano(0);
+    Event first = seriesWithoutReaderOnItsFirstDates(start, 15);
+    Event second = seriesWithoutReaderOnItsFirstDates(start, 15);
+    Event theirs = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC, testuser1Identity, testuser5Identity);
+    when(searchConnector.search(any())).thenReturn(List.of(hit(first), hit(second), hit(theirs)));
+
+    List<EventSearchResult> found = searchingEventService.search(filterOf(readerId, null, 10));
+
+    assertEquals(List.of(first.getId(), theirs.getId()), found.stream().map(EventSearchResult::getId).toList());
+    assertEquals(start.plusDays(15).toInstant(), found.get(0).getStart().toInstant());
+
+    // The same dates, refused over two pages of the index
+    List<Event> index = List.of(first, cancelledSeries(start), second, theirs);
+    when(searchConnector.search(any())).thenAnswer(invocation -> {
+      AgendaEventSearchFilter asked = invocation.getArgument(0);
+      return index.stream().skip(asked.getOffset()).limit(asked.getLimit()).map(AgendaEventMcpToolServicesTest::hit).toList();
+    });
+    assertEquals(List.of(first.getId(), theirs.getId()),
+                 searchingEventService.search(filterOf(readerId, null, 2)).stream().map(EventSearchResult::getId).toList());
+
+    // A series given twice: five more refused dates are still passed over
+    Event third = seriesWithoutReaderOnItsFirstDates(start, 5);
+    doReturn(List.of(hit(first), hit(first), hit(third))).when(searchConnector).search(any());
+    assertEquals(List.of(first.getId(), third.getId()),
+                 searchingEventService.search(filterOf(readerId, null, 10)).stream().map(EventSearchResult::getId).toList());
+  }
+
+  /**
+   * @param start the start of the first date
+   * @return a series whose dates are all cancelled
+   * @throws Exception when it can't be created or cancelled
+   */
+  private Event cancelledSeries(ZonedDateTime start) throws Exception {
+    Event cancelled = createSeries(start, start.plusHours(1), false, ZoneOffset.UTC);
+    for (ZonedDateTime date : occurrenceIds(cancelled.getId())) {
+      cancel(cancelled, date, Long.parseLong(testuser1Identity.getId()));
+    }
+    return cancelled;
+  }
+
+  /**
+   * @param start the start of the first date
+   * @param dates how many first dates {@code testuser5} is taken out of
+   * @return a daily series of twenty dates {@code testuser5} is invited to
+   * @throws Exception when it can't be created, stored or changed
+   */
+  private Event seriesWithoutReaderOnItsFirstDates(ZonedDateTime start, int dates) throws Exception {
+    long organiserId = Long.parseLong(testuser1Identity.getId());
+    Event event = newEventInstance(start, start.plusHours(1), false);
+    event.setTimeZoneId(ZoneOffset.UTC);
+    event.getRecurrence().setUntil(start.toLocalDate().plusDays(19));
+    Event series = createEvent(event, organiserId, testuser1Identity, testuser5Identity);
+    for (int day = 0; day < dates; day++) {
+      Event row = agendaEventService.saveEventExceptionalOccurrence(series.getId(), start.plusDays(day));
+      agendaEventAttendeeService.saveEventAttendees(agendaEventService.getEventById(row.getId()),
+                                                    List.of(new EventAttendee(0,
+                                                                              row.getId(),
+                                                                              organiserId,
+                                                                              EventAttendeeResponse.ACCEPTED)),
+                                                    organiserId,
+                                                    false,
+                                                    false,
+                                                    new AgendaEventModification(row.getId(),
+                                                                                row.getCalendarId(),
+                                                                                organiserId,
+                                                                                new HashSet<>()));
+    }
+    return series;
+  }
+
+  /**
    * The date shown brings its own call link, and the words that matched, which
    * quote the series, are not told of a date whose place is another one.
    * Mutants: the link of the series; the excerpts kept.
