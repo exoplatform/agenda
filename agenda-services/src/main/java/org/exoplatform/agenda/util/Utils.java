@@ -959,6 +959,16 @@ public class Utils {
     return ICal4jTimeZoneRegistryHolder.INSTANCE.getTimeZone(zoneId.getId());
   }
 
+  /**
+   * @param zoneId a time zone
+   * @return true when the calendar library can write it: it doesn't know a plain
+   *         offset, and a zone added to Java after its table comes back empty
+   */
+  public static boolean isCalendarTimeZone(ZoneId zoneId) {
+    net.fortuna.ical4j.model.TimeZone timeZone = getICalTimeZone(zoneId);
+    return timeZone != null && !timeZone.getVTimeZone().getObservances().isEmpty();
+  }
+
   public static ZonedDateTime toDateTime(String dateTimeString, ZoneId userTimeZone) {
     long dateTimeMS = Long.parseLong(dateTimeString);
     ZonedDateTime dateTime = AgendaDateUtils.fromDate(new Date(dateTimeMS));
@@ -1470,7 +1480,7 @@ public class Utils {
     ZonedDateTime startDate = ZonedDateTime.parse(startDateRFC3339).withZoneSameInstant(timeZone);
     ZonedDateTime endDate = ZonedDateTime.parse(endDateRFC3339).withZoneSameInstant(timeZone);
     net.fortuna.ical4j.model.TimeZone ical4jTimezone = getICalTimeZone(timeZone);
-    if (ical4jTimezone == null || ical4jTimezone.getVTimeZone().getObservances().isEmpty()) {
+    if (!isCalendarTimeZone(timeZone)) {
       // A zone added to Java after the library's table comes back empty, and a
       // document that carries an empty zone is refused
       ical4jTimezone = getICalTimeZone(ZoneId.of("UTC"));

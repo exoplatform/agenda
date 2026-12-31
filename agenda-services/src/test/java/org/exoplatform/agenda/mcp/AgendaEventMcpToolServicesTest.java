@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -100,6 +101,7 @@ import org.exoplatform.social.metadata.MetadataService;
 
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
+import io.meeds.social.timezone.service.UserTimeZoneService;
 import io.meeds.social.translation.service.TranslationService;
 
 /**
@@ -125,6 +127,9 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
 
   /** The real service, watched for the messages it is asked to send. */
   private AgendaEventAttendeeService attendeeService;
+
+  /** Says where the current user lives. */
+  private final UserTimeZoneService  userTimeZoneService = mock(UserTimeZoneService.class);
 
   /**
    * Builds the tool on the container's agenda services, as the current user
@@ -172,6 +177,7 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
     toolPortalConfig = portalConfigService;
     toolPermanentLinks = permanentLinkService;
     tool = toolOn(searchingEventService, attendeeService, agendaEventConferenceService);
+    askedFrom("UTC");
   }
 
   private AgendaEventMcpTool toolOn(AgendaEventService eventService,
@@ -193,7 +199,8 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                                   mock(TranslationService.class),
                                   identityManager,
                                   spaceService,
-                                  toolUserAcl);
+                                  toolUserAcl,
+                                  new AgendaMeetingZone(userTimeZoneService));
   }
 
   /**
@@ -1040,6 +1047,174 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
                            null,
                            null,
                            acceptLostDates);
+  }
+
+  /**
+   * A repeated meeting the assistant creates keeps its hour for the person who
+   * asked it once their clocks changed, whatever the server's own zone
+   * (EXO-98648).
+   *
+   * @throws Exception when a series can't be created
+   */
+  @Test
+  public void aRepeatedMeetingKeepsItsHourAfterTheClocksChange() throws Exception {
+    onBothServers(() -> {
+      assertKeepsItsHour("Europe/Paris", "2027-01-11T10:00:00+01:00", "WEEKLY", LocalDate.of(2027, 4, 12), "10:00");
+      assertKeepsItsHour("Europe/Paris", "2027-07-05T10:00:00+02:00", "WEEKLY", LocalDate.of(2027, 12, 6), "10:00");
+      assertKeepsItsHour("America/New_York", "2027-01-11T10:00:00-05:00", "WEEKLY", LocalDate.of(2027, 3, 22), "10:00");
+      assertKeepsItsHour("Africa/Tunis", "2027-01-11T10:00:00+01:00", "WEEKLY", LocalDate.of(2027, 4, 12), "10:00");
+      // Its UTC day is the day before
+      assertKeepsItsHour("Asia/Tokyo", "2027-01-12T08:30:00+09:00", "MONTHLY", LocalDate.of(2027, 4, 12), "08:30");
+    });
+  }
+
+  /**
+   * The last day of a series is the one of the person asking, late in their
+   * evening too, when it is already the next day in UTC.
+   *
+   * @throws Exception when the series can't be created
+   */
+  @Test
+  public void aSeriesEndsOnTheDayOfThePersonAsking() throws Exception {
+    onBothServers(() -> {
+      ZoneId newYork = askedFrom("America/New_York");
+      long id = create("2027-01-11T22:00:00-05:00", "WEEKLY", "2027-04-12");
+      assertEquals(List.of("22:00"), hoursOn(id, LocalDate.of(2027, 4, 12), newYork));
+      assertEquals(List.of(), hoursOn(id, LocalDate.of(2027, 4, 19), newYork));
+    });
+  }
+
+  /**
+   * A single meeting stored in UTC that the assistant makes repeated takes the
+   * zone of the person asking, as on the page; a series keeps its own.
+   *
+   * @throws Exception when the events can't be created or updated
+   */
+  @Test
+  public void aMeetingMadeRepeatedTakesTheZoneOfThePersonAsking() throws Exception {
+    onBothServers(() -> {
+      askedFrom("UTC");
+      long id = create("2027-01-11T09:00:00Z", null, null);
+      restartTransaction();
+      ZoneId paris = askedFrom("Europe/Paris");
+      tool.updateAgendaEvent(id, null, null, null, null, null, "WEEKLY", 1, null, 40, false, null);
+      restartTransaction();
+      assertEquals(paris, agendaEventService.getEventById(id).getTimeZoneId());
+      assertEquals(List.of("10:00"), hoursOn(id, LocalDate.of(2027, 4, 12), paris));
+
+      askedFrom("Asia/Tokyo");
+      tool.updateAgendaEvent(id, null, null, null, null, null, "WEEKLY", 1, null, 30, false, null);
+      restartTransaction();
+      assertEquals(paris, agendaEventService.getEventById(id).getTimeZoneId());
+    });
+  }
+
+  /**
+   * Without a known zone a repeated meeting isn't created, nor a meeting made
+   * repeated; a single one is, in UTC as before.
+   *
+   * @throws Exception when the single meeting can't be created
+   */
+  @Test
+  public void aRepeatedMeetingIsNotSavedWithoutAZone() throws Exception {
+    askedFrom(null);
+    assertThrows(IllegalArgumentException.class, () -> create("2027-01-11T10:00:00+01:00", "WEEKLY", null));
+    long id = create("2027-01-11T10:00:00+01:00", null, null);
+    restartTransaction();
+    assertEquals(ZoneOffset.UTC, agendaEventService.getEventById(id).getTimeZoneId().normalized());
+    assertThrows(IllegalArgumentException.class,
+                 () -> tool.updateAgendaEvent(id, null, null, null, null, null, "WEEKLY", 1, null, 3, false, null));
+    restartTransaction();
+    assertNull(agendaEventService.getEventById(id).getRecurrence());
+  }
+
+  /** A step of a test that may fail. */
+  private interface Step {
+    void run() throws Exception;
+  }
+
+  /**
+   * @param step what to run on a server in UTC, then on one on Paris time
+   * @throws Exception when it fails
+   */
+  private void onBothServers(Step step) throws Exception {
+    TimeZone server = TimeZone.getDefault();
+    try {
+      for (String zone : List.of("UTC", "Europe/Paris")) {
+        TimeZone.setDefault(TimeZone.getTimeZone(zone));
+        step.run();
+      }
+    } finally {
+      TimeZone.setDefault(server);
+    }
+  }
+
+  /**
+   * @param zone where the current user lives, null when it isn't known
+   * @return that zone
+   */
+  private ZoneId askedFrom(String zone) {
+    when(userTimeZoneService.getUserTimeZone(testuser1Identity.getRemoteId())).thenReturn(zone);
+    return zone == null ? null : ZoneId.of(zone);
+  }
+
+  /**
+   * @param start the first start of a meeting of one hour
+   * @param frequency its repetition, null for none
+   * @param until its last day, null for 52 dates
+   * @return the id of the meeting the assistant created
+   * @throws Exception when it can't be created
+   */
+  private long create(String start, String frequency, String until) throws Exception {
+    String end = ZonedDateTime.parse(start).plusHours(1).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX"));
+    return tool.createAgendaEvent(null,
+                                  "Weekly",
+                                  null,
+                                  null,
+                                  start,
+                                  end,
+                                  List.of(),
+                                  frequency,
+                                  null,
+                                  until,
+                                  frequency == null || until != null ? null : 52,
+                                  false,
+                                  null)
+               .getId();
+  }
+
+  /**
+   * @param zone where the person asking lives
+   * @param start the first start
+   * @param frequency the repetition
+   * @param day a later date of the series, after their clocks changed
+   * @param hour the hour they read on that day
+   * @throws Exception when the series can't be created
+   */
+  private void assertKeepsItsHour(String zone, String start, String frequency, LocalDate day, String hour) throws Exception {
+    ZoneId reader = askedFrom(zone);
+    assertEquals(zone + " on a server in " + TimeZone.getDefault().getID(),
+                 List.of(hour),
+                 hoursOn(create(start, frequency, null), day, reader));
+  }
+
+  /**
+   * @param seriesId a series
+   * @param day a day of the reader
+   * @param reader the reader's zone
+   * @return the hours the series starts at on that day, as the reader sees them
+   */
+  private List<String> hoursOn(long seriesId, LocalDate day, ZoneId reader) {
+    return agendaEventService.getEventOccurrencesInPeriod(agendaEventService.getEventById(seriesId),
+                                                          day.minusDays(2).atStartOfDay(reader),
+                                                          day.plusDays(2).atStartOfDay(reader),
+                                                          reader,
+                                                          0)
+                             .stream()
+                             .map(date -> date.getStart().withZoneSameInstant(reader))
+                             .filter(start -> start.toLocalDate().equals(day))
+                             .map(start -> start.format(DateTimeFormatter.ofPattern("HH:mm")))
+                             .toList();
   }
 
   /**
