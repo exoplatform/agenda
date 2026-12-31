@@ -41,6 +41,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -50,6 +51,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import org.junit.After;
@@ -395,24 +397,264 @@ public class AgendaEventMcpToolServicesTest extends BaseAgendaEventTest {
   }
 
   /**
-   * Moved from an evening to the next morning, less than twelve hours later or
-   * on the same UTC day, a series loses the dates stored on the former day as
-   * with any other move to another day.
+   * Moved from an evening to the next morning, or back, less than twelve hours
+   * away or on the same UTC day, a series takes the dates changed or cancelled
+   * on their own to its new day, and nothing is asked: none is lost.
    *
    * @throws Exception when the series can't be created or updated
    */
   @Test
-  public void aSeriesMovedFromAnEveningToTheNextMorningLosesTheDatesItStored() throws Exception {
+  public void aSeriesMovedFromAnEveningToTheNextMorningTakesItsStoredDatesAlong() throws Exception {
     // A zone ical4j knows: it reads the days of the « Z » one in the server's
-    ZonedDateTime start = ZonedDateTime.now(ZoneId.of("UTC")).plusDays(3).withHour(22).withMinute(0).withSecond(0).withNano(0);
-    ZonedDateTime newStart = start.plusHours(10);
+    ZonedDateTime evening = ZonedDateTime.now(ZoneId.of("UTC")).plusDays(3).withHour(22).withMinute(0).withSecond(0).withNano(0);
+    assertSeriesTakesItsStoredDatesAlong(evening, evening.plusHours(10));
+    assertSeriesTakesItsStoredDatesAlong(evening.plusHours(10), evening);
+
+    evening = ZonedDateTime.now(ZoneId.of("America/Los_Angeles")).plusDays(3).withHour(17).withMinute(0).withSecond(0).withNano(0);
+    assertSeriesTakesItsStoredDatesAlong(evening, evening.plusDays(1).withHour(9));
+    assertSeriesTakesItsStoredDatesAlong(evening.plusDays(1).withHour(9), evening);
+  }
+
+  /**
+   * From twelve hours on, on another UTC day, a series moved to the next day
+   * still loses the dates it stored.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aSeriesMovedToTheNextDayByTwelveHoursLosesTheDatesItStored() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneId.of("UTC")).plusDays(3).withHour(21).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime newStart = start.plusHours(12);
     long seriesId = assertSeriesLosesItsStoredDates(start, newStart, List.of(weekday(start)));
     assertDates(seriesId, newStart, newStart.plusDays(7), newStart.plusDays(14));
+  }
 
-    start = ZonedDateTime.now(ZoneId.of("America/Los_Angeles")).plusDays(3).withHour(17).withMinute(0).withSecond(0).withNano(0);
-    newStart = start.plusDays(1).withHour(9);
-    seriesId = assertSeriesLosesItsStoredDates(start, newStart, List.of(weekday(start)));
-    assertDates(seriesId, newStart, newStart.plusDays(7), newStart.plusDays(14));
+  /**
+   * A stored date follows its series to no day the series already had, whether
+   * that day has a stored date or not: the first date of a daily series, and
+   * the first day of a series with two days running, stay on their former day,
+   * in place of the next one. Nothing is lost, and nothing is asked.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aStoredDateNeverTakesTheDayOfAnotherDateOfItsSeries() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneId.of("UTC")).plusDays(3).withHour(22).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime newStart = start.plusHours(10);
+
+    long dailyId = createRepeatedSeries(start, EventRecurrenceFrequency.DAILY, null);
+    long firstId = storeDateInOwnRoom(dailyId, start);
+    long thirdId = storeDateInOwnRoom(dailyId, start.plusDays(2));
+    restartTransaction();
+    move(dailyId, newStart, null);
+    restartTransaction();
+    assertStoredDate(firstId, newStart.minusDays(1));
+    assertStoredDate(thirdId, newStart.plusDays(1));
+
+    long weeklyId = createRepeatedSeries(start, EventRecurrenceFrequency.WEEKLY, List.of(weekday(start), weekday(newStart)));
+    long mondayId = storeDateInOwnRoom(weeklyId, start.plusDays(7));
+    long tuesdayId = storeDateInOwnRoom(weeklyId, start.plusDays(8));
+    long aloneId = storeDateInOwnRoom(weeklyId, start.plusDays(14));
+    restartTransaction();
+    moveWithoutTheAssistant(weeklyId, newStart, List.of(weekday(newStart), weekday(newStart.plusDays(1))));
+    assertStoredDate(mondayId, newStart.plusDays(6));
+    assertStoredDate(tuesdayId, newStart.plusDays(7));
+    assertStoredDate(aloneId, newStart.plusDays(13));
+    for (long dateId : List.of(mondayId, tuesdayId, aloneId)) {
+      assertEquals("Own room", agendaEventService.getEventById(dateId).getLocation());
+    }
+  }
+
+  /**
+   * A whole series saved without the assistant takes its stored dates along
+   * too: with another first day, as a connected calendar sends it, or with
+   * another day of the week and the same first day, as the agenda page does.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void aSeriesMovedWithoutTheAssistantTakesItsStoredDatesAlong() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneId.of("UTC")).plusDays(3).withHour(22).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime newStart = start.plusHours(10);
+    long userId = Long.parseLong(testuser1Identity.getId());
+    long seriesId = createRepeatedSeries(start, EventRecurrenceFrequency.WEEKLY, List.of(weekday(start)));
+    long changedId = storeDateInOwnRoom(seriesId, start.plusDays(7));
+    long cancelledId = storeDateInOwnRoom(seriesId, start.plusDays(14));
+    agendaEventService.updateEventFields(cancelledId, Map.of("status", List.of("CANCELLED")), false, false, userId);
+    restartTransaction();
+
+    moveWithoutTheAssistant(seriesId, newStart, List.of(weekday(newStart)));
+
+    assertStoredDate(changedId, newStart.plusDays(7));
+    assertStoredDate(cancelledId, newStart.plusDays(14));
+    assertEquals(EventStatus.CANCELLED, agendaEventService.getEventById(cancelledId).getStatus());
+    assertDaysOfTheSeriesListed(seriesId, start, 1, 22, 29);
+
+    long pageId = createRepeatedSeries(start, EventRecurrenceFrequency.WEEKLY, List.of(weekday(start)));
+    long pageDateId = storeDateInOwnRoom(pageId, start.plusDays(7));
+    restartTransaction();
+    moveWithoutTheAssistant(pageId, start.withHour(newStart.getHour()), List.of(weekday(newStart)));
+    assertStoredDate(pageDateId, newStart.plusDays(7));
+    assertEquals("Own room", agendaEventService.getEventById(pageDateId).getLocation());
+  }
+
+  /**
+   * A stored date follows its series to no date another one stands for: here
+   * the one a first move left on its former day, which the second move gives
+   * back to the series.
+   *
+   * @throws Exception when the series can't be created or updated
+   */
+  @Test
+  public void twoStoredDatesNeverStandForTheSameDate() throws Exception {
+    ZonedDateTime start = ZonedDateTime.now(ZoneId.of("UTC")).plusDays(3).withHour(22).withMinute(0).withSecond(0).withNano(0);
+    ZonedDateTime newStart = start.plusHours(10);
+    long seriesId = createRepeatedSeries(start, EventRecurrenceFrequency.WEEKLY, List.of(weekday(start), weekday(newStart)));
+    long mondayId = storeDateInOwnRoom(seriesId, start.plusDays(7));
+    long tuesdayId = storeDateInOwnRoom(seriesId, start.plusDays(8));
+    restartTransaction();
+
+    moveWithoutTheAssistant(seriesId, newStart, List.of(weekday(newStart), weekday(newStart.plusDays(1))));
+    moveWithoutTheAssistant(seriesId, start, List.of(weekday(start)));
+
+    assertStoredDate(mondayId, start.plusDays(7));
+    assertStoredDate(tuesdayId, start.plusDays(8));
+  }
+
+  /**
+   * @param start the first date of a weekly series that names its day, as the
+   *          agenda page stores it
+   * @param newStart the first date given to it, on the day after or before
+   * @throws Exception when the series can't be created or updated
+   */
+  private void assertSeriesTakesItsStoredDatesAlong(ZonedDateTime start, ZonedDateTime newStart) throws Exception {
+    long userId = Long.parseLong(testuser1Identity.getId());
+    long invitedId = Long.parseLong(testuser2Identity.getId());
+    long seriesId = createRepeatedSeries(start, EventRecurrenceFrequency.WEEKLY, List.of(weekday(start)));
+    long changedId = storeDateInOwnRoom(seriesId, start.plusDays(7));
+    agendaEventService.updateEventFields(changedId, Map.of("summary", List.of("Own title")), false, false, userId);
+    long answeredId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(14)).getId();
+    agendaEventAttendeeService.sendEventResponse(answeredId, invitedId, EventAttendeeResponse.ACCEPTED);
+    long cancelledId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(21)).getId();
+    agendaEventService.updateEventFields(cancelledId, Map.of("status", List.of("CANCELLED")), false, false, userId);
+    long aloneId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(28)).getId();
+    saveDate(aloneId, 0, userId);
+    long movedId = agendaEventService.saveEventExceptionalOccurrence(seriesId, start.plusDays(35)).getId();
+    saveDate(movedId, 1, userId, invitedId);
+    restartTransaction();
+
+    move(seriesId, newStart, null);
+    restartTransaction();
+
+    assertStoredDate(changedId, newStart.plusDays(7));
+    Event changed = agendaEventService.getEventById(changedId);
+    assertEquals("Own title", changed.getSummary());
+    assertEquals("Own room", changed.getLocation());
+    // Its hour changed: the answer is asked again, as on the whole series
+    assertStoredDate(answeredId, newStart.plusDays(14));
+    assertEquals(EventAttendeeResponse.NEEDS_ACTION, agendaEventAttendeeService.getEventResponse(answeredId, null, invitedId));
+    assertStoredDate(cancelledId, newStart.plusDays(21));
+    assertEquals(EventStatus.CANCELLED, agendaEventService.getEventById(cancelledId).getStatus());
+    assertStoredDate(aloneId, newStart.plusDays(28));
+    assertEquals(List.of(userId),
+                 agendaEventAttendeeService.getEventAttendees(aloneId)
+                                           .getEventAttendees()
+                                           .stream()
+                                           .map(EventAttendee::getIdentityId)
+                                           .distinct()
+                                           .toList());
+    // Moved by hand, it stands for the new day and keeps its own hour
+    Event moved = agendaEventService.getEventById(movedId);
+    assertEquals(newStart.plusDays(35).toInstant(), moved.getOccurrence().getId().toInstant());
+    assertEquals(start.plusDays(35).plusHours(1).toInstant(), moved.getStart().toInstant());
+    int shift = (int) ChronoUnit.DAYS.between(start.toLocalDate(), newStart.toLocalDate());
+    assertDaysOfTheSeriesListed(seriesId, start, shift, shift + 42, shift + 49);
+  }
+
+  /**
+   * @param start the first date of a series of one hour, two people invited
+   * @param frequency its frequency
+   * @param days the days of the week it names, null when it names none
+   * @return the series
+   * @throws Exception when the series can't be created
+   */
+  private long createRepeatedSeries(ZonedDateTime start, EventRecurrenceFrequency frequency, List<String> days) throws Exception {
+    Event series = newEventInstance(start, start.plusHours(1), false);
+    series.setTimeZoneId(start.getZone());
+    series.getRecurrence().setFrequency(frequency);
+    series.getRecurrence().setByDay(days);
+    series.getRecurrence().setUntil(start.plusDays(70).toLocalDate());
+    return createEvent(series, Long.parseLong(testuser1Identity.getId()), testuser1Identity, testuser2Identity).getId();
+  }
+
+  /**
+   * @param seriesId a series
+   * @param date one of its dates
+   * @return the stored date, given a room of its own
+   * @throws Exception when the date can't be stored
+   */
+  private long storeDateInOwnRoom(long seriesId, ZonedDateTime date) throws Exception {
+    long dateId = agendaEventService.saveEventExceptionalOccurrence(seriesId, date).getId();
+    agendaEventService.updateEventFields(dateId,
+                                         Map.of("location", List.of("Own room")),
+                                         false,
+                                         false,
+                                         Long.parseLong(testuser1Identity.getId()));
+    return dateId;
+  }
+
+  /**
+   * @param dateId a stored date
+   * @param hoursLater how much later it is saved
+   * @param attendeeIds the people it is saved with, its owner first
+   * @throws Exception when the date can't be saved
+   */
+  private void saveDate(long dateId, int hoursLater, long... attendeeIds) throws Exception {
+    Event date = agendaEventService.getEventById(dateId).clone();
+    date.setStart(date.getStart().plusHours(hoursLater));
+    date.setEnd(date.getEnd().plusHours(hoursLater));
+    List<EventAttendee> attendees = agendaEventAttendeeService.getEventAttendees(dateId)
+                                                              .getEventAttendees()
+                                                              .stream()
+                                                              .filter(attendee -> LongStream.of(attendeeIds)
+                                                                                            .anyMatch(id -> id == attendee.getIdentityId()))
+                                                              .toList();
+    agendaEventService.updateEvent(date, attendees, List.of(), List.of(), List.of(), null, false, attendeeIds[0]);
+  }
+
+  /**
+   * @param dateId a stored date
+   * @param expected the date of its series it stands for, and begins at
+   */
+  private void assertStoredDate(long dateId, ZonedDateTime expected) {
+    Event date = agendaEventService.getEventById(dateId);
+    assertNotNull(date);
+    assertEquals(expected.toInstant(), date.getStart().toInstant());
+    assertEquals(expected.toLocalDate(), date.getOccurrence().getId().withZoneSameInstant(expected.getZone()).toLocalDate());
+  }
+
+  /**
+   * Saves a whole series as a connected calendar does.
+   *
+   * @param seriesId a weekly series
+   * @param newStart the first date given to it, for one hour
+   * @param days the days of the week given to it
+   * @throws Exception when the series can't be updated
+   */
+  private void moveWithoutTheAssistant(long seriesId, ZonedDateTime newStart, List<String> days) throws Exception {
+    Event series = agendaEventService.getEventById(seriesId).clone();
+    series.setStart(newStart);
+    series.setEnd(newStart.plusHours(1));
+    series.getRecurrence().setByDay(days);
+    agendaEventService.updateEvent(series,
+                                   agendaEventAttendeeService.getEventAttendees(seriesId).getEventAttendees(),
+                                   List.of(),
+                                   List.of(),
+                                   List.of(),
+                                   null,
+                                   false,
+                                   Long.parseLong(testuser1Identity.getId()));
+    restartTransaction();
   }
 
   /**
