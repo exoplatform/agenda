@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import java.time.ZoneOffset;
 import java.time.LocalDate;
@@ -386,13 +387,43 @@ class AgendaEventMcpToolTest {
                                                                    EventAttendeeResponse.DECLINED);
   }
 
+  /**
+   * A cancellation without a date, which an approval given when it declined the
+   * event may still cover, changes nothing for anybody.
+   */
   @Test
-  void cancelAgendaEventDelegatesToDecline() throws Exception {
+  void cancelAgendaEventWithoutADateChangesNothing() throws Exception {
     when(userAcl.hasAccessPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
-    tool.cancelAgendaEvent(EVENT_ID, null);
-    verify(agendaEventAttendeeService, times(1)).sendEventResponse(EVENT_ID,
-                                                                   USER_IDENTITY_ID,
-                                                                   EventAttendeeResponse.DECLINED);
+    String notAllowed = assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, null)).getMessage();
+    // An event that is gone, or that the user can't read
+    String gone = assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID + 1, null)).getMessage();
+    assertTrue(gone.contains("no date was given"), gone);
+    assertTrue(notAllowed.contains("only decline it for themselves"), notAllowed);
+    when(userAcl.hasEditPermission(any(), eq(String.valueOf(EVENT_ID)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    String noDate = assertThrows(IllegalArgumentException.class, () -> tool.cancelAgendaEvent(EVENT_ID, " ")).getMessage();
+    assertTrue(noDate.contains("no date was given"), noDate);
+    for (String message : List.of(notAllowed, noDate)) {
+      assertFalse(message.contains("_agenda_"), "people read it: no tool name");
+    }
+    verifyNoInteractions(agendaEventAttendeeService);
+    verify(agendaEventService, never()).deleteEventById(anyLong(), anyLong());
+    verify(agendaEventService, never()).updateEventFields(anyLong(), any(), anyBoolean(), anyBoolean(), anyLong());
+  }
+
+  /** A date of a series with a row of its own is cancelled there, never deleted. */
+  @Test
+  void deleteAgendaEventCancelsAStoredDate() throws Exception {
+    when(userAcl.hasDeletePermission(any(), eq(String.valueOf(99L)), any(org.exoplatform.services.security.Identity.class))).thenReturn(true);
+    Event date = buildEvent(99L, CALENDAR_ID, NEXT_START, NEXT_END, EventStatus.CONFIRMED);
+    date.setParentId(EVENT_ID);
+    date.setOccurrence(new EventOccurrence(NEXT_START, true, false));
+    when(agendaEventService.getEventById(eq(99L), any(), eq(USER_IDENTITY_ID))).thenReturn(date);
+    when(agendaEventAttendeeService.getEventAttendees(99L)).thenReturn(new EventAttendeeList(List.of(attendee(USER_IDENTITY_ID),
+                                                                                                      attendee(OTHER_IDENTITY_ID))));
+    tool.deleteAgendaEvent(99L);
+    verify(agendaEventService, never()).deleteEventById(anyLong(), anyLong());
+    verify(agendaEventService).updateEventFields(99L, Map.of("status", List.of("CANCELLED")), false, false, USER_IDENTITY_ID);
+    verify(agendaEventAttendeeService).sendInvitations(eq(date), any(), argThat(m -> m.hasModification(AgendaEventModificationType.DELETED)));
   }
 
   @Test
