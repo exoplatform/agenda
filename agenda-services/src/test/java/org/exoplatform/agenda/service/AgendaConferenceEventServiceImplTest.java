@@ -47,6 +47,7 @@ import org.junit.jupiter.api.Test;
 
 import org.exoplatform.agenda.constant.EventRecurrenceFrequency;
 import org.exoplatform.agenda.constant.EventStatus;
+import org.exoplatform.agenda.exception.UncomputableRecurrenceException;
 import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.model.EventConference;
 import org.exoplatform.agenda.model.EventConferenceMatch;
@@ -448,6 +449,22 @@ class AgendaConferenceEventServiceImplTest {
 
     assertSame(early, service.getConferenceEvent(JITSI, CALL_ID, monday.minusDays(3), GRACE, READER),
                "the one starting first, not the series the links name first");
+  }
+
+  /**
+   * A series that can't be read is left out, and the others are answered.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aSeriesThatCantBeReadIsLeftOut() throws Exception {
+    Event healthy = single(SINGLE + 1, at(ZoneOffset.UTC, 10, 0));
+    matches(SINGLE, SINGLE + 1);
+    stored(healthy);
+    when(agendaEventService.getEventById(SINGLE)).thenThrow(new UncomputableRecurrenceException(SINGLE, null));
+    when(agendaEventService.getEventById(SINGLE + 1, ZoneOffset.UTC, READER)).thenReturn(healthy);
+
+    assertSame(healthy, service.getConferenceEvent(JITSI, CALL_ID, at(ZoneOffset.UTC, 10, 30), GRACE, READER));
   }
 
   /**

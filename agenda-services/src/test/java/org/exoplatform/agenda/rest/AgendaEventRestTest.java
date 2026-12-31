@@ -517,6 +517,41 @@ class AgendaEventRestTest {
     }
   }
 
+  /**
+   * A recurrence the save refuses is the caller's error, answered with its
+   * code on every save.
+   */
+  @Test
+  void aSaveWithARecurrenceThatCantBeComputedGetsBadRequestWithItsMessageCode() throws Exception {
+    stubCalendarOwner();
+    AgendaException refusal = new AgendaException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE);
+    Event storedEvent = new Event();
+    storedEvent.setId(EVENT_ID);
+    storedEvent.setCalendarId(CALENDAR_ID);
+    when(agendaEventService.getEventById(EVENT_ID)).thenReturn(storedEvent);
+    when(agendaEventService.getEventById(eq(EVENT_ID), any(), anyLong())).thenReturn(storedEvent);
+    when(agendaEventService.createEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), anyLong()))
+        .thenThrow(refusal);
+    when(agendaEventService.updateEvent(any(), any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), anyLong()))
+        .thenThrow(refusal);
+    Mockito.doThrow(refusal)
+           .when(agendaEventService)
+           .updateEventFields(eq(EVENT_ID), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyLong());
+    Mockito.doThrow(new IllegalStateException(AgendaExceptionType.EVENT_RECURRENCE_NOT_COMPUTABLE.getMessage(), refusal))
+           .when(agendaEventService)
+           .selectEventDateOption(EVENT_ID, 10L, USER_IDENTITY_ID);
+
+    List<Response> responses = List.of(eventRest.createEvent(null, false, eventToSave(0, "https://meet.example.org/a")),
+                                       eventRest.updateEvent(eventToSave(EVENT_ID, "https://meet.example.org/a"), null, false),
+                                       patch(fields("start", "2026-12-01T10:00:00Z")),
+                                       eventRest.selectEventDateOption(EVENT_ID, 10L));
+
+    for (Response response : responses) {
+      assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+      assertEquals("agenda.recurrence.notComputable", response.getEntity());
+    }
+  }
+
   private void stubCalendarOwner() {
     Identity owner = Mockito.mock(Identity.class);
     when(owner.getId()).thenReturn(String.valueOf(USER_IDENTITY_ID));
